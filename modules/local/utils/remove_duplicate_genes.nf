@@ -26,7 +26,7 @@ process REMOVE_DUPLICATE_GENES {
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
-        awk: \$(awk -Wversion 2>&1 | head -n1 | sed 's/,.*//' || echo unknown)
+        awk: \$( (awk -Wversion 2>&1 || true) | head -n1 | sed 's/,.*//' )
     END_VERSIONS
     """
 

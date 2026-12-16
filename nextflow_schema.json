@@ -195,7 +195,7 @@
             "$ref": "#/$defs/generic_options"
         }
     ],
-     "properties": {
+    "properties": {
         "report_template": {
             "type": "string",
             "default": "/workspaces/oncotrseq/assets/templates/report_template.qmd"
@@ -219,6 +219,11 @@
         "mapping_small": {
             "type": "boolean",
             "default": true
+        },
+        "skip_quantif": {
+            "type": "boolean",
+            "description": "Skip mapping and quantification. The samplesheet `input` column must then point to transcript-level quantification files (e.g. oarfish .quant) and the pipeline starts at classification. Can also be given as --skip-quantif.",
+            "default": false
         },
         "skip_mapping": {
             "type": "boolean",
@@ -270,5 +275,5 @@
             "description": "Minimum mean quality score for reads to be included in the analysis",
             "default": 8
         }
-     }
+    }
 }

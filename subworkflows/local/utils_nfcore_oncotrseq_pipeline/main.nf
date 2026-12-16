@@ -34,9 +34,12 @@ include { SAMTOOLS_FAIDX as SAMTOOLS_FAIDX_CLASSIF } from '../../../modules/loca
 //   - a directory containing one or more fastq files, or
 //   - a single matrix file (matched against MATRIX_EXTENSIONS_REGEX).
 // Directories are only ever treated as fastq input - a matrix is always a
-// single file.
+// single file. With --skip_quantif the matrix is a transcript-level
+// quantification file, whose extension depends on the `quantifier` column:
+//   oarfish .quant | salmon/sailfish quant.sf | kallisto abundance.tsv
+//   rsem *.isoforms.results | stringtie t_data.ctab
 def FASTQ_EXTENSIONS_REGEX  = /.*\.(fastq|fq)(\.gz)?$/
-def MATRIX_EXTENSIONS_REGEX = /.*\.(csv|tsv)(\.gz)?$/
+def MATRIX_EXTENSIONS_REGEX = /.*\.(csv|tsv|quant|sf|results|ctab)(\.gz)?$/
 
 // Accepted biotypes for classification
 def VALID_BIOTYPES = ['cdna', 'drna']
@@ -53,6 +56,17 @@ def GENOME_ALIAS_MAP = [
 ]
 def DEFAULT_GENOME        = 'hg38'
 def UCSC_ALLOWED_GENOMES  = ['hg38', 'hg19', 'hs1']
+
+//
+// True when mapping + quantification must be skipped. Accepts --skip_quantif
+// as well as the kebab-case --skip-quantif: Nextflow stores the latter as
+// params['skip-quantif'] / params.skipQuantif, never as params.skip_quantif.
+//
+def skipQuantif() {
+    return ['skip_quantif', 'skip-quantif', 'skipQuantif'].any { k ->
+        params.containsKey(k) && params[k]?.toString()?.toLowerCase() == 'true'
+    }
+}
 
 
 
@@ -193,6 +207,22 @@ workflow PIPELINE_INITIALISATION {
                 )
             }
 
+            // --skip_quantif starts at classification: every row must already be a
+            // quantification file, and fastq rows would never be processed.
+            if (skipQuantif() && is_fastq) {
+                throw new IllegalArgumentException(
+                    "--skip_quantif is set but sample '${meta.id}' has fastq input '${input_file.name}': " +
+                    "provide a quantification file (.quant/.sf/.tsv/.results/.ctab) instead"
+                )
+            }
+
+            // Fastq samples are always quantified by this pipeline with oarfish, so a
+            // different `quantifier` value has no effect there.
+            if (is_fastq && meta.quantifier && meta.quantifier != 'oarfish') {
+                log.warn("Sample '${meta.id}': quantifier '${meta.quantifier}' is ignored for fastq input " +
+                    "(the pipeline quantifies with oarfish); it only applies with --skip_quantif")
+            }
+
             // For a directory, expand to the list of fastq files it contains.
             // For a single file (fastq or matrix), pass it through unchanged.
             def resolved_input_file = is_dir ? resolveFastqInput(input_file, meta) : input_file
@@ -215,12 +245,22 @@ workflow PIPELINE_INITIALISATION {
     // ref_classif/gtf are kept in both branches; only ref_genome (alignment-only)
     // is dropped for matrix.
     //
+    // Genome ID shown in output file names for matrix samples, which are never
+    // aligned here: derived from the optional ref_genome column (path or ID),
+    // using the same aliases as the alignment genome (e.g. hg38.fa -> hg38).
+    def genomeLabel = { ref_genome ->
+        if (!ref_genome) return null
+        def name = file(ref_genome.toString()).name
+        def alias = GENOME_ALIAS_MAP.find { k, v -> name.toLowerCase().contains(k.toLowerCase()) }
+        return alias ? alias.value : name.replaceFirst(/\.(fa|fasta)(\.gz)?$/, '').replaceAll(/[._]/, '')
+    }
+
     ch_samplesheet_raw
         .branch { meta, biotype, tumor_type, input_file, ref_genome, ref_classif, gtf ->
             fastq:  (input_file instanceof List) || (input_file.name ==~ FASTQ_EXTENSIONS_REGEX)
                 return [ meta, biotype, tumor_type, input_file, ref_genome, ref_classif, gtf ]
             matrix: true
-                return [ meta, biotype, tumor_type, input_file, ref_classif, gtf ]
+                return [ meta + [ref_name: genomeLabel(ref_genome)], biotype, tumor_type, input_file, ref_classif, gtf ]
         }
         .set { ch_samplesheet_branched }
 

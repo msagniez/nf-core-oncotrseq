@@ -24,6 +24,19 @@
                 "enum": ["all", "aml", "other", "cascade"],
                 "default": "cascade"
             },
+            "timepoint": {
+                "type": "string",
+                "pattern": "^\\S+$",
+                "errorMessage": "Timepoint cannot contain spaces (e.g. 1h, full). Optional; mainly used with --skip_quantif for pre-downsampled quantification files",
+                "meta": ["timepoint"]
+            },
+            "quantifier": {
+                "type": "string",
+                "enum": ["oarfish", "salmon", "sailfish", "kallisto", "rsem", "stringtie"],
+                "default": "oarfish",
+                "errorMessage": "Quantifier must be one of: oarfish, salmon, sailfish, kallisto, rsem, stringtie (tximport-compatible transcript-level formats). Only used with --skip_quantif; defaults to oarfish",
+                "meta": ["quantifier"]
+            },
             "input": {
                 "type": "string",
                 "format": "path",
@@ -49,6 +62,6 @@
                 "errorMessage": "Path to reference annotation GTF file must be provided"
             }
         },
-        "required": ["sample", "biotype", "tumor_type","input"]
+        "required": ["sample", "biotype", "tumor_type", "input"]
     }
 }

@@ -90,6 +90,7 @@ workflow CLASSIFYING {
     // Collect versions from all modules
     ch_versions = ch_versions.mix(GENE_SUMMARIZE_MNM.out.versions.first())
                     .mix(REMOVE_DUPLICATE_GENES.out.versions.first())
+                    .mix(MNM_PREDICT.out.versions.first())
 
 
     emit:

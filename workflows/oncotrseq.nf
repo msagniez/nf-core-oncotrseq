@@ -6,6 +6,7 @@
 include { paramsSummaryMap          } from 'plugin/nf-schema'
 include { softwareVersionsToYAML    } from '../subworkflows/nf-core/utils_nfcore_pipeline'
 include { methodsDescriptionText    } from '../subworkflows/local/utils_nfcore_oncotrseq_pipeline'
+include { skipQuantif               } from '../subworkflows/local/utils_nfcore_oncotrseq_pipeline'
 include { CAT_FASTQ                 } from '../modules/local/utils/cat_fastq.nf'
 include { DOWNSAMPLE                } from '../subworkflows/local/downsample/downsample.nf'
 include { MAPPING                   } from '../subworkflows/local/mapping/mapping.nf'
@@ -48,6 +49,24 @@ def parseDownsampParam(String downsampStr) {
     }
 }
 
+// Build the meta map used from CLASSIFYING onwards. Each naming field is kept
+// on its own (for downstream use), and meta.id joins the ones that are set:
+//   <sample>[_<timepoint>][_<genome>]_<transcriptome annotation>_<quantifier>
+//   e.g. Samp1_1h_hg38_gencodev49annotation_oarfish
+// meta.id is then the base name of every published classification file
+// (see conf/modules.config).
+def classifMeta(sample, timepoint, ref_name, ref_gtf, quantifier) {
+    def meta = [
+        sample    : sample,
+        timepoint : timepoint ?: null,
+        ref_name  : ref_name ?: null,
+        ref_gtf   : ref_gtf ?: null,
+        quantifier: quantifier
+    ]
+    meta.id = [sample, timepoint, ref_name, ref_gtf, quantifier].findAll { it }.join('_')
+    return meta
+}
+
 
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -68,13 +87,35 @@ workflow ONCOTRSEQ {
 
     ch_versions = Channel.empty()
 
-    if (params.skip_quantification) {
-        log.info "Skipping quantification step as requested by user."
+    def skip_quantif = skipQuantif()
+
+    if (skip_quantif) {
+        // --skip_quantif / --skip-quantif: the samplesheet `input` column already holds
+        // transcript-level quantification files, so mapping and quantification are
+        // bypassed and CLASSIFYING is the first step.
+        log.info "Skipping mapping and quantification (--skip_quantif): starting at classification."
+
         classif_in = samplesheet_matrix
+            .map { meta, biotype, tumor_type, quant, ref_rna, gtf ->
+                def gtf_label = gtf.name
+                    .replaceAll(/\.gtf(\.gz)?$/, '')
+                    .replace('.', '')
+                    .replace('_', '')
+                // Optional `timepoint` samplesheet column keeps several quant files of
+                // the same sample apart (e.g. Samp1_1h_..., Samp1_full_...)
+                // `quantifier` samplesheet column (schema default: oarfish) is passed to
+                // tximport as --type, so it must match the format of the quant file
+                def quantifier = meta.quantifier ?: 'oarfish'
+                def meta_c = classifMeta(meta.id, meta.timepoint, meta.ref_name, gtf_label, quantifier)
+                tuple(meta_c, biotype, tumor_type, quant, ref_rna, gtf, quantifier)
+            }
+
+        // No mapping -> no Mapping_QC section; report is named after --outdir as below
+        ch_sections = Channel.empty()
+        ch_samples  = Channel.of( tuple(id: file(params.outdir).name) )
 
     } else {
-        
-    
+
 
         ch_samplesheet = samplesheet_fastq.map { meta, biotype, tumor_type, input, ref_genome, ref_rna, gtf ->
             tuple(meta, biotype, input)
@@ -137,10 +178,20 @@ workflow ONCOTRSEQ {
             .map { meta, quant -> tuple(meta.id, meta, quant) }
             .combine(samplesheet_fastq.map { meta, biotype, tumor_type, input, ref_genome, ref_rna, gtf -> tuple(meta.id, biotype, tumor_type, ref_genome, ref_rna, gtf) }, by: 0)
             .map { sample_id, meta, quant, biotype, tumor_type, ref_genome, ref_rna, gtf ->
-                def meta_c = [id: "${meta.id}_${meta.timepoint}_${meta.ref_name}_${meta.ref_gtf}"]
                 def quantifier = meta.quantifier
+                def meta_c = classifMeta(meta.id, meta.timepoint, meta.ref_name, meta.ref_gtf, quantifier)
                 tuple(meta_c, biotype, tumor_type, quant, ref_rna, gtf, quantifier)
             }
+
+        ch_sections = MAPPING.out.section
+        ch_versions = ch_versions.mix(MAPPING.out.versions)
+
+        ch_samples = MAPPING.out.seqkit
+            .map { meta, stats ->
+                def meta_reduced = file(params.outdir).name
+                tuple(id: meta_reduced)
+            }
+            .unique()
     }
 
 
@@ -154,23 +205,16 @@ workflow ONCOTRSEQ {
     Collect sections for report
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
-    ch_sections = MAPPING.out.section
-                    
+    // ch_sections is initialised in the skip_quantif / full-run branches above
+
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     SOFTWARE VERSIONS
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
-    // Collect versions
+    // Collect versions (MAPPING versions and ch_samples are set in the branches above)
     ch_versions = ch_versions
-        .mix(MAPPING.out.versions)
-
-    ch_samples = MAPPING.out.seqkit
-    .map { meta, stats ->
-        def meta_reduced = file(params.outdir).name
-        tuple(id: meta_reduced)
-    }
-    .unique()
+        .mix(CLASSIFYING.out.versions)
 
     // Extract all versions into a single channel of values
     versions = softwareVersionsToYAML(ch_versions)
