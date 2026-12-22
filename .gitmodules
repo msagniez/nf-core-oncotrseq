@@ -46,3 +46,15 @@
 	path = modules/local/MnM
 	url = https://github.com/msagniez/modules_containers.git
 	branch = MnM
+[submodule "modules/local/ALLcatchR"]
+	path = modules/local/ALLcatchR
+	url = https://github.com/msagniez/modules_containers.git
+	branch = ALLcatchR
+[submodule "modules/local/mdall"]
+	path = modules/local/mdall
+	url = https://github.com/msagniez/modules_containers.git
+	branch = mdall
+[submodule "modules/local/summary"]
+	path = modules/local/summary
+	url = https://github.com/msagniez/modules_containers.git
+	branch = summary

@@ -206,6 +206,8 @@ workflow ONCOTRSEQ {
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
     // ch_sections is initialised in the skip_quantif / full-run branches above
+    ch_sections = ch_sections
+                    .mix(CLASSIFYING.out.section)
 
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -263,6 +265,7 @@ workflow ONCOTRSEQ {
     //Fix sections order in final report
     def sectionOrder = [
         'Mapping_QC',
+        'Classification',
         'Software Versions'
     ]
 

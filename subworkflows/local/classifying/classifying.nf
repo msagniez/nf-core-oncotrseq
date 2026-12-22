@@ -10,16 +10,78 @@
     IMPORT MODULES / SUBWORKFLOWS / FUNCTIONS
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
-include { GENE_SUMMARIZE as GENE_SUMMARIZE_MNM        } from '../../../modules/local/tximport/main.nf'                   // summarize transcript-level quantification to gene-level
-include { REMOVE_DUPLICATE_GENES                     } from '../../../modules/local/utils/remove_duplicate_genes.nf'     // Remove duplicate genes in quantification matrix
-include { MNM_PREDICT                                 } from '../../../modules/local/MnM/main.nf'                        // MnM classification
-//include { ALLCATCHR_PREDICT                           } from '../../../modules/local/allcatchr/main.nf'                  // ALLcatchR classification
-//include { MDALL_PREDICT                               } from '../../../modules/local/mdall/main.nf'                        // MD-ALL classification
-include { QUARTO_TABLE                                } from '../../../modules/local/quarto/main.nf'                     // Reporting (optional)
-include { paramsSummaryMap                            } from 'plugin/nf-schema'                                          // Parameter summary
-include { paramsSummaryMultiqc                        } from '../../../subworkflows/nf-core/utils_nfcore_pipeline'       // MultiQC summary
-include { softwareVersionsToYAML                      } from '../../../subworkflows/nf-core/utils_nfcore_pipeline'       // Version reporting
-include { methodsDescriptionText                      } from '../../../subworkflows/local/utils_nfcore_oncotrseq_pipeline' // Methods for MultiQC
+include { GENE_SUMMARIZE as GENE_SUMMARIZE_MNM                 } from '../../../modules/local/tximport/main.nf'
+include { GENE_SUMMARIZE as GENE_SUMMARIZE_ALL                 } from '../../../modules/local/tximport/main.nf'                     // summarize transcript-level quantification to gene-level
+include { REMOVE_DUPLICATE_GENES as REMOVE_DUPLICATE_GENES_MNM } from '../../../modules/local/utils/remove_duplicate_genes.nf'      // Remove duplicate genes in quantification matrix
+include { REMOVE_DUPLICATE_GENES as REMOVE_DUPLICATE_GENES_ALL } from '../../../modules/local/utils/remove_duplicate_genes.nf'      // Remove duplicate genes in quantification matrix
+include { MNM_PREDICT                                          } from '../../../modules/local/MnM/main.nf'                          // MnM classification
+include { ALLCATCHR                                            } from '../../../modules/local/ALLcatchR/main.nf'                    // ALLcatchR classification
+include { MDALL_PREDICT as MDALL_PREDICT_BOTHPHENO             } from '../../../modules/local/mdall/main.nf'                        // MD-ALL classification
+include { MDALL_PREDICT as MDALL_PREDICT_BOTHSVM               } from '../../../modules/local/mdall/main.nf'                        // MD-ALL classification
+include { MDALL_PREDICT as MDALL_PREDICT_INDIV                 } from '../../../modules/local/mdall/main.nf'                        // MD-ALL classification
+include { CLASSIF_SUMMARY                                      } from '../../../modules/local/summary/main.nf'                      // Compile all classifiers results
+include { QUARTO_TEXT                                          } from '../../../modules/local/quarto/main.nf'                       // Report: tabs and strategy of each sample
+include { QUARTO_FIGURE                                        } from '../../../modules/local/quarto/main.nf'                       // Report: summary plot
+include { QUARTO_TABLE                                         } from '../../../modules/local/quarto/main.nf'                       // Report: summary table
+include { QUARTO_SECTION                                       } from '../../../modules/local/quarto/main.nf'                       // Report: Classification section
+include { paramsSummaryMap                                     } from 'plugin/nf-schema'                                            // Parameter summary
+include { paramsSummaryMultiqc                                 } from '../../../subworkflows/nf-core/utils_nfcore_pipeline'         // MultiQC summary
+include { softwareVersionsToYAML                               } from '../../../subworkflows/nf-core/utils_nfcore_pipeline'         // Version reporting
+include { methodsDescriptionText                               } from '../../../subworkflows/local/utils_nfcore_oncotrseq_pipeline' // Methods for MultiQC
+
+/*
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    HELPER FUNCTIONS
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+*/
+
+// Classifier route from the MnM lineage prediction (cascade mode):
+//   B-ALL / T-ALL -> ALL   (ALL classifiers)
+//   AML           -> AML   (AML classifiers)
+//   anything else -> OTHER (MnM only)
+//   probability below MnM's 0.82 confidence threshold, or no MnM result -> EVERY
+//   (prediction not trusted: run all available classifiers)
+def mnmThreshold() { return 0.82 }
+
+def mnmRoute(lineage, probability) {
+    if (lineage == null || probability == null || probability < mnmThreshold()) return 'EVERY'
+    if (lineage in ['B-ALL', 'T-ALL']) return 'ALL'
+    if (lineage == 'AML')              return 'AML'
+    return 'OTHER'
+}
+
+// Markdown describing, in the report, how the classifiers of a sample were chosen.
+// To update when the AML classifiers are added.
+def strategyText(tumor_type, mnm, allcatchr_lineage) {
+    def lines   = ["**Strategy (tumor_type): ${tumor_type}**", ""]
+    def score   = mnm ? Math.round(mnm.probability * 10000) / 10000 : null
+    def mnm_txt = mnm ? "MnM lineage is **${mnm.lineage}** (score ${score})" : "MnM gave no lineage"
+
+    if (tumor_type == 'all') {
+        lines << "- All ALL classifiers were run and every model is reported, whatever the predicted lineage."
+        lines << "- ${mnm_txt}."
+        if (allcatchr_lineage) lines << "- ALLcatchR lineage is **${allcatchr_lineage}**."
+    } else if (tumor_type == 'cascade') {
+        def route = mnmRoute(mnm?.lineage, mnm?.probability)
+        def why   = [
+            EVERY: mnm ? ", below the ${mnmThreshold()} cut-off: all available classifiers were run." : ": all available classifiers were run.",
+            ALL  : ": ALL classifiers were run.",
+            AML  : ": no AML classifier is available yet, only MnM was run.",
+            OTHER: ": only MnM was run."
+        ]
+        lines << "- ${mnm_txt}${why[route]}"
+        def reported = [
+            'B-ALL'       : "ALLcatchR B-ALL and MD-ALL results are reported.",
+            'T-ALL'       : "ALLcatchR T-ALL results are reported, MD-ALL was not run.",
+            'Unclassified': "the ALLcatchR result with the highest score (B-ALL or T-ALL) and MD-ALL results are reported."
+        ]
+        if (allcatchr_lineage) lines << "- ALLcatchR lineage is **${allcatchr_lineage}**: ${reported[allcatchr_lineage]}"
+    } else {
+        lines << "- ${tumor_type == 'aml' ? 'No AML classifier is available yet, only' : 'Only'} MnM was run."
+        lines << "- ${mnm_txt}."
+    }
+    return lines.join('\n')
+}
 
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -33,19 +95,9 @@ workflow CLASSIFYING {
 
     main:
     ch_versions = Channel.empty()
-    classif_out = Channel.empty()
 
-    // Fork based on tumor_type to run different classification strategies.
-    ch_classif_forked = classif_in
-        .branch { meta, biotype, tumor_type, quant, ref_rna, gtf, quantifier ->
-            all: tumor_type == 'all'
-            aml: tumor_type == 'aml'
-            cascade: tumor_type == 'cascade'
-            other: true
-        }
-        .set { ch_classif }
-
-    
+    // Emits: [ meta, tumor_type ]
+    ch_tumor_type = classif_in.map { meta, biotype, tumor_type, quant, ref_rna, gtf, quantifier -> tuple(meta, tumor_type) }
 
     // MnM classification for any tumor_type (other, all, aml, cascade)
     //Collapse to gene-level with tximport --gene-names ; use TPM file
@@ -57,27 +109,117 @@ workflow CLASSIFYING {
         classif_in.map { meta, biotype, tumor_type, quant, ref_rna, gtf, quantifier -> quantifier }
     )
 
-    REMOVE_DUPLICATE_GENES(GENE_SUMMARIZE_MNM.out.tpm)
+    REMOVE_DUPLICATE_GENES_MNM(GENE_SUMMARIZE_MNM.out.tpm)
 
     //Apply MnM
-    MNM_PREDICT(REMOVE_DUPLICATE_GENES.out.quant)
+    MNM_PREDICT(REMOVE_DUPLICATE_GENES_MNM.out.quant)
 
-    // Collect type and subtype + scores for cascade branch
+    // Collect type + scores for cascade branch
+    // Emits: [ meta, lineage (top prediction), probability ]
+    ch_mnm_type = MNM_PREDICT.out.type_predictions
+                        .splitCsv(
+                            header: ['sample', 'predict', 'probability1', 'predict2', 'probability2', 'predict3', 'probability3'],
+                            skip  : 1,
+                            quote : '"',
+                            elem  : 1
+                        )
+                        .map { meta, row -> tuple(meta, row.predict, row.probability1 as Double) }
+
+    // Fork: decide which classifiers run for each sample.
+    //  - tumor_type 'cascade' -> route from the MnM lineage (see mnmRoute())
+    //  - tumor_type 'all' / 'aml' / 'other' -> route forced by the samplesheet
+    // Emits: [ meta, biotype, tumor_type, quant, ref_rna, gtf, quantifier, route ]
+    ch_classif_route = classif_in
+        .join(
+            ch_mnm_type.map { meta, lineage, probability -> tuple(meta, [lineage: lineage, probability: probability]) },
+            remainder: true
+        )
+        .filter { meta, biotype, tumor_type, quant, ref_rna, gtf, quantifier, mnm ->
+            biotype != null    // drop MnM results with no matching input (should not happen)
+        }
+        .map { meta, biotype, tumor_type, quant, ref_rna, gtf, quantifier, mnm ->
+            def route = tumor_type == 'cascade' ? mnmRoute(mnm?.lineage, mnm?.probability) : tumor_type.toUpperCase()
+            log.info "[${meta.id}] tumor_type=${tumor_type}, MnM lineage=${mnm?.lineage} (p=${mnm?.probability}) -> ${route} classifiers"
+            tuple(meta, biotype, tumor_type, quant, ref_rna, gtf, quantifier, route)
+        }
+        .branch { meta, biotype, tumor_type, quant, ref_rna, gtf, quantifier, route ->
+            all:   route == 'ALL'
+            aml:   route == 'AML'
+            every: route == 'EVERY'
+            other: true             // OTHER: no classifier beyond MnM
+        }
+
+    // EVERY samples go through both the ALL and the AML classifiers
+    ch_all_in = ch_classif_route.all.mix(ch_classif_route.every)
+    ch_aml_in = ch_classif_route.aml.mix(ch_classif_route.every)
     
 
     
-    // ALL classification for all tumor_type only
+    // ALL classification: ch_all_in (route ALL or EVERY)
     // Collapse to gene-level with --ignore-tx-version ; use COUNTS file (SIGNATURE - ALLcatchR - MD-ALL)
+    GENE_SUMMARIZE_ALL(
+        ch_all_in.map { meta, biotype, tumor_type, quant, ref_rna, gtf, quantifier, route -> tuple(meta, quant) },
+        ch_all_in.map { meta, biotype, tumor_type, quant, ref_rna, gtf, quantifier, route -> gtf },
+        false, //do not use --gene-names option
+        true,  //use --ignore-tx-version option
+        ch_all_in.map { meta, biotype, tumor_type, quant, ref_rna, gtf, quantifier, route -> quantifier }
+    )
+
+    REMOVE_DUPLICATE_GENES_ALL(GENE_SUMMARIZE_ALL.out.counts)
 
     //Apply ALLcatchR
-    //Apply MD-ALL
+    ALLCATCHR(REMOVE_DUPLICATE_GENES_ALL.out.quant)
+    // Collect ALLcatchR lineage. For tumor_type 'cascade' only, it decides if MD-ALL runs
+    // and which ALLcatchR results the summary reports:
+    //   B-ALL        -> MnM + ALLcatchR B-ALL + MD-ALL
+    //   T-ALL        -> MnM + ALLcatchR T-ALL (MD-ALL is not run)
+    //   Unclassified -> MnM + ALLcatchR B-ALL or T-ALL, whichever scores highest + MD-ALL
+    // For tumor_type 'all', every tool runs and every model is reported, whatever the lineage.
+    // The choice of ALLcatchR results is made by CLASSIF_SUMMARY from the same lineage file.
+    // Emits: [ meta, lineage ], lineage being 'B-ALL', 'T-ALL' or 'Unclassified'
+    ch_allcatchr_predictions = ALLCATCHR.out.lineage
+                                .splitCsv(
+                                    header: true,    // columns: sample, B-ALL, T-ALL, prediction
+                                    sep   : '\t',
+                                    quote : '"',
+                                    elem  : 1
+                                )
+                                .map { meta, row -> tuple(meta, row.prediction) }
+
+    //Apply MD-ALL (cascade: skipped if ALLcatchR lineage is T-ALL ; all: always run)
+    ch_mdall_quant = REMOVE_DUPLICATE_GENES_ALL.out.quant
+                    .join(ch_tumor_type)
+                    .branch { meta, quant, tumor_type ->
+                        cascade: tumor_type == 'cascade'
+                        forced:  true
+                    }
+
+    ch_mdall_in = ch_mdall_quant.cascade
+                    .join(ch_allcatchr_predictions)
+                    .filter { meta, quant, tumor_type, lineage -> lineage != 'T-ALL' }
+                    .map { meta, quant, tumor_type, lineage -> tuple(meta, quant) }
+                    .mix(ch_mdall_quant.forced.map { meta, quant, tumor_type -> tuple(meta, quant) })
+
+    ch_mdall_predictions = Channel.empty()
+    ch_mdall_versions    = Channel.empty()
+    if (params.mdall_mode == 'both') {
+        MDALL_PREDICT_BOTHPHENO(ch_mdall_in, 'phenograph', params.mdall_phenograph_features_ns)
+        MDALL_PREDICT_BOTHSVM(ch_mdall_in, 'svm', '')    // feature_ns is not used by svm, but must not be null
+        ch_mdall_predictions = MDALL_PREDICT_BOTHPHENO.out.predictions
+                                .mix(MDALL_PREDICT_BOTHSVM.out.predictions)
+        ch_mdall_versions = MDALL_PREDICT_BOTHPHENO.out.versions.first()
+                                .mix(MDALL_PREDICT_BOTHSVM.out.versions.first())
+    } else {
+        MDALL_PREDICT_INDIV(ch_mdall_in, params.mdall_mode, params.mdall_phenograph_features_ns)
+        ch_mdall_predictions = MDALL_PREDICT_INDIV.out.predictions
+        ch_mdall_versions = MDALL_PREDICT_INDIV.out.versions.first()
+    }
     //Apply SIGNATURE
 
-    // Collect type and subtype + scores for cascade branch
 
 
 
-    // AML classification for aml tumor_type only
+    // AML classification: ch_aml_in (route AML or EVERY)
     // Collapse to gene-level ; use TPM file (Maylis) ; use COUNTS file (AMLmapR)
     // Collapse to gene-level with --gene-names ; use TPM file (AttentionAML)
 
@@ -85,16 +227,92 @@ workflow CLASSIFYING {
     //Apply AMLmapR (Transpose + reformat + apply)
     //Apply AttentionAML (Transpose + apply)
 
-    // Collect type and subtype + scores for cascade branch
+    // Compile classifiers results: one summary (CSV + PDF) per sample, from whichever
+    // classifiers ran on it. Add the predictions of new classifiers to this mix.
+    // Files are sorted so that -resume finds the same input whatever the finishing order.
+    ch_summary_in = MNM_PREDICT.out.type_predictions
+                        .mix(MNM_PREDICT.out.subtype_predictions)
+                        .mix(ALLCATCHR.out.lineage)
+                        .mix(ALLCATCHR.out.ball)
+                        .mix(ALLCATCHR.out.tall)
+                        .mix(ALLCATCHR.out.bcrabl1)
+                        .mix(ch_mdall_predictions)
+                        .groupTuple()
+                        .join(ch_tumor_type)
+                        .map { meta, files, tumor_type -> tuple(meta, tumor_type == 'all', files.sort { f -> f.toString() }) }
+
+    CLASSIF_SUMMARY(ch_summary_in)
+
+    // -------------------------------------------------------------------------
+    // Report: Classification section, one tab per sample with its strategy, plot and table.
+    // QUARTO_SECTION concatenates its inputs in the order given, so the section is built from
+    // ordered fragments:  open tabset | sample: title + strategy, plot, table | ... | close tabset
+    // meta is that of the report (id = project), plus the position of the fragment:
+    // order (0 open, 1 samples, 2 close), sample and part (1 text, 2 plot, 3 table)
+    // -------------------------------------------------------------------------
+    def project = file(params.outdir).name
+    def report_section = 'Classification'
+
+    ch_strategy = ch_tumor_type
+        .join(ch_mnm_type.map { meta, lineage, probability -> tuple(meta, [lineage: lineage, probability: probability]) }, remainder: true)
+        .join(ch_allcatchr_predictions, remainder: true)
+        .map { meta, tumor_type, mnm, allcatchr_lineage -> tuple(meta, strategyText(tumor_type, mnm, allcatchr_lineage)) }
+
+    // Joined to the summary: a sample without results gets no tab
+    ch_report_text = ch_strategy
+        .join(CLASSIF_SUMMARY.out.csv)
+        .map { meta, strategy, csv ->
+            tuple([id: project, order: 1, sample: meta.id, part: 1], "\n## ${meta.id}\n\n${strategy}\n", report_section, "${meta.id}-strategy")
+        }
+        .mix(Channel.of(
+            tuple([id: project, order: 0, sample: '', part: 0], "::: {.panel-tabset}\n", report_section, 'tabset-open'),
+            tuple([id: project, order: 2, sample: '', part: 0], "\n:::\n", report_section, 'tabset-close')
+        ))
+
+    QUARTO_TEXT(ch_report_text)
+
+    QUARTO_FIGURE(
+        CLASSIF_SUMMARY.out.png.map { meta, png ->
+            tuple([id: project, order: 1, sample: meta.id, part: 2], png, "Classification summary of ${meta.id} (dashed lines are the cut-offs of the models)", report_section, "${meta.id}-plot")
+        }
+    )
+
+    QUARTO_TABLE(
+        CLASSIF_SUMMARY.out.csv.map { meta, csv ->
+            tuple([id: project, order: 1, sample: meta.id, part: 3], csv, "Classification results of ${meta.id} (PASS if the score is above the cut-off of the model)", true, report_section, "${meta.id}-table")
+        }
+    )
+
+    QUARTO_SECTION(
+        QUARTO_TEXT.out.quarto_text
+            .mix(QUARTO_FIGURE.out.quarto_figure)
+            .mix(QUARTO_TABLE.out.quarto_table)
+            .toList()
+            .map { fragments ->
+                def sorted = fragments.toSorted { a, b ->
+                    a[0].order <=> b[0].order ?: a[0].sample <=> b[0].sample ?: a[0].part <=> b[0].part
+                }
+                tuple([id: project], report_section, sorted.collect { it[2] }, "Results of the classifiers for each sample")
+            }
+    )
 
     // Collect versions from all modules
     ch_versions = ch_versions.mix(GENE_SUMMARIZE_MNM.out.versions.first())
-                    .mix(REMOVE_DUPLICATE_GENES.out.versions.first())
+                    .mix(REMOVE_DUPLICATE_GENES_MNM.out.versions.first())
                     .mix(MNM_PREDICT.out.versions.first())
+                    .mix(GENE_SUMMARIZE_ALL.out.versions.first())
+                    .mix(REMOVE_DUPLICATE_GENES_ALL.out.versions.first())
+                    .mix(ALLCATCHR.out.versions.first())
+                    .mix(ch_mdall_versions)
+                    .mix(CLASSIF_SUMMARY.out.versions.first())
+                    .mix(QUARTO_FIGURE.out.versions.first())
+                    .mix(QUARTO_TABLE.out.versions.first())
+                    .mix(QUARTO_SECTION.out.versions)
 
 
     emit:
-    classif        = classif_out
+    classif        = CLASSIF_SUMMARY.out.csv            // [ meta, summary csv ] per sample
+    section        = QUARTO_SECTION.out.quarto_section  // Quarto section with one tab per sample
     versions       = ch_versions                        // All tool versions
 }
 /*
