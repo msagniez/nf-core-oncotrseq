@@ -16,6 +16,7 @@ include { REMOVE_DUPLICATE_GENES as REMOVE_DUPLICATE_GENES_MNM } from '../../../
 include { REMOVE_DUPLICATE_GENES as REMOVE_DUPLICATE_GENES_ALL } from '../../../modules/local/utils/remove_duplicate_genes.nf'      // Remove duplicate genes in quantification matrix
 include { MNM_PREDICT                                          } from '../../../modules/local/MnM/main.nf'                          // MnM classification
 include { ALLCATCHR                                            } from '../../../modules/local/ALLcatchR/main.nf'                    // ALLcatchR classification
+include { SIGNATURE_PREDICT                                    } from '../../../modules/local/signature/main.nf'                    // SIGNATURE classification
 include { MDALL_PREDICT as MDALL_PREDICT_BOTHPHENO             } from '../../../modules/local/mdall/main.nf'                        // MD-ALL classification
 include { MDALL_PREDICT as MDALL_PREDICT_BOTHSVM               } from '../../../modules/local/mdall/main.nf'                        // MD-ALL classification
 include { MDALL_PREDICT as MDALL_PREDICT_INDIV                 } from '../../../modules/local/mdall/main.nf'                        // MD-ALL classification
@@ -50,6 +51,12 @@ def mnmRoute(lineage, probability) {
     return 'OTHER'
 }
 
+// Name of a sample in the report: <sample>[_<timepoint>], as in the Mapping_QC section.
+// meta.id also holds the reference, annotation and quantifier, and only names files.
+def sampleLabel(meta) {
+    return meta.timepoint ? "${meta.sample}_${meta.timepoint}".toString() : meta.sample.toString()
+}
+
 // Markdown describing, in the report, how the classifiers of a sample were chosen.
 // To update when the AML classifiers are added.
 def strategyText(tumor_type, mnm, allcatchr_lineage) {
@@ -71,9 +78,9 @@ def strategyText(tumor_type, mnm, allcatchr_lineage) {
         ]
         lines << "- ${mnm_txt}${why[route]}"
         def reported = [
-            'B-ALL'       : "ALLcatchR B-ALL and MD-ALL results are reported.",
+            'B-ALL'       : "ALLcatchR B-ALL (with BCR-ABL1 if predicted Ph-pos) and MD-ALL results are reported.",
             'T-ALL'       : "ALLcatchR T-ALL results are reported, MD-ALL was not run.",
-            'Unclassified': "the ALLcatchR result with the highest score (B-ALL or T-ALL) and MD-ALL results are reported."
+            'Unclassified': "the ALLcatchR result with the highest score (B-ALL, with BCR-ABL1 if predicted Ph-pos, or T-ALL) and MD-ALL results are reported."
         ]
         if (allcatchr_lineage) lines << "- ALLcatchR lineage is **${allcatchr_lineage}**: ${reported[allcatchr_lineage]}"
     } else {
@@ -214,7 +221,19 @@ workflow CLASSIFYING {
         ch_mdall_predictions = MDALL_PREDICT_INDIV.out.predictions
         ch_mdall_versions = MDALL_PREDICT_INDIV.out.versions.first()
     }
-    //Apply SIGNATURE
+
+    //Apply SIGNATURE (whatever the lineage: it chooses between its B-ALL and T-ALL models itself)
+    // The models cannot be shared: without --signature_models, SIGNATURE is not run
+    ch_signature_predictions = Channel.empty()
+    ch_signature_versions    = Channel.empty()
+    if (params.signature_models) {
+        SIGNATURE_PREDICT(
+            REMOVE_DUPLICATE_GENES_ALL.out.quant,
+            file(params.signature_models, type: 'dir', checkIfExists: true)
+        )
+        ch_signature_predictions = SIGNATURE_PREDICT.out.ball.mix(SIGNATURE_PREDICT.out.tall)
+        ch_signature_versions    = SIGNATURE_PREDICT.out.versions.first()
+    }
 
 
 
@@ -237,11 +256,23 @@ workflow CLASSIFYING {
                         .mix(ALLCATCHR.out.tall)
                         .mix(ALLCATCHR.out.bcrabl1)
                         .mix(ch_mdall_predictions)
+                        .mix(ch_signature_predictions)
                         .groupTuple()
                         .join(ch_tumor_type)
                         .map { meta, files, tumor_type -> tuple(meta, tumor_type == 'all', files.sort { f -> f.toString() }) }
 
-    CLASSIF_SUMMARY(ch_summary_in)
+    // The module writes meta.id in the Sample column and the plot title: give it the name of the
+    // sample, and keep the usual id in file_id to name the files (see conf/modules.config)
+    CLASSIF_SUMMARY(
+        ch_summary_in.map { meta, all_models, files ->
+            tuple(meta + [id: sampleLabel(meta), file_id: meta.id], all_models, files)
+        }
+    )
+
+    // Back to the usual meta
+    def usual_meta = { meta -> meta.findAll { k, v -> k != 'file_id' } + [id: meta.file_id] }
+    ch_summary_csv = CLASSIF_SUMMARY.out.csv.map { meta, csv -> tuple(usual_meta(meta), csv) }
+    ch_summary_png = CLASSIF_SUMMARY.out.png.map { meta, png -> tuple(usual_meta(meta), png) }
 
     // -------------------------------------------------------------------------
     // Report: Classification section, one tab per sample with its strategy, plot and table.
@@ -260,9 +291,9 @@ workflow CLASSIFYING {
 
     // Joined to the summary: a sample without results gets no tab
     ch_report_text = ch_strategy
-        .join(CLASSIF_SUMMARY.out.csv)
+        .join(ch_summary_csv)
         .map { meta, strategy, csv ->
-            tuple([id: project, order: 1, sample: meta.id, part: 1], "\n## ${meta.id}\n\n${strategy}\n", report_section, "${meta.id}-strategy")
+            tuple([id: project, order: 1, sample: meta.id, part: 1], "\n## ${sampleLabel(meta)}\n\n${strategy}\n", report_section, "${meta.id}-strategy")
         }
         .mix(Channel.of(
             tuple([id: project, order: 0, sample: '', part: 0], "::: {.panel-tabset}\n", report_section, 'tabset-open'),
@@ -272,14 +303,14 @@ workflow CLASSIFYING {
     QUARTO_TEXT(ch_report_text)
 
     QUARTO_FIGURE(
-        CLASSIF_SUMMARY.out.png.map { meta, png ->
-            tuple([id: project, order: 1, sample: meta.id, part: 2], png, "Classification summary of ${meta.id} (dashed lines are the cut-offs of the models)", report_section, "${meta.id}-plot")
+        ch_summary_png.map { meta, png ->
+            tuple([id: project, order: 1, sample: meta.id, part: 2], png, "Classification summary of ${sampleLabel(meta)} (dashed lines are the cut-offs of the models)", report_section, "${meta.id}-plot")
         }
     )
 
     QUARTO_TABLE(
-        CLASSIF_SUMMARY.out.csv.map { meta, csv ->
-            tuple([id: project, order: 1, sample: meta.id, part: 3], csv, "Classification results of ${meta.id} (PASS if the score is above the cut-off of the model)", true, report_section, "${meta.id}-table")
+        ch_summary_csv.map { meta, csv ->
+            tuple([id: project, order: 1, sample: meta.id, part: 3], csv, "Classification results of ${sampleLabel(meta)} (PASS if the score is higher than or equal to the cut-off of the model)", true, report_section, "${meta.id}-table")
         }
     )
 
@@ -304,6 +335,7 @@ workflow CLASSIFYING {
                     .mix(REMOVE_DUPLICATE_GENES_ALL.out.versions.first())
                     .mix(ALLCATCHR.out.versions.first())
                     .mix(ch_mdall_versions)
+                    .mix(ch_signature_versions)
                     .mix(CLASSIF_SUMMARY.out.versions.first())
                     .mix(QUARTO_FIGURE.out.versions.first())
                     .mix(QUARTO_TABLE.out.versions.first())
@@ -311,7 +343,7 @@ workflow CLASSIFYING {
 
 
     emit:
-    classif        = CLASSIF_SUMMARY.out.csv            // [ meta, summary csv ] per sample
+    classif        = ch_summary_csv                     // [ meta, summary csv ] per sample
     section        = QUARTO_SECTION.out.quarto_section  // Quarto section with one tab per sample
     versions       = ch_versions                        // All tool versions
 }

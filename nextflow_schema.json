@@ -225,9 +225,19 @@
             "description": "Skip mapping and quantification. The samplesheet `input` column must then point to transcript-level quantification files (e.g. oarfish .quant) and the pipeline starts at classification. Can also be given as --skip-quantif.",
             "default": false
         },
+        "signature_models": {
+            "type": "string",
+            "format": "directory-path",
+            "exists": true,
+            "description": "Directory of the SIGNATURE models and reference data (B-ALL and T-ALL sub-directories). They cannot be shared and are not provided with the pipeline: SIGNATURE is not run if this is not set."
+        },
+        "minimap2_extra_args": {
+            "type": "string",
+            "description": "Options added to the minimap2 command, e.g. \"-K 50M\" to use less memory"
+        },
         "skip_mapping": {
             "type": "boolean",
-            "description": "Turn off mapping",
+            "description": "Skip mapping. The samplesheet `input` column must then point to an aligned BAM file or a directory of BAM files, which are merged per sample. ref_genome must be the genome the reads were aligned to. With --downsamp, the BAM records need the st (read start time) tag. Can also be given as --skip-mapping.",
             "default": false
         },
         "skip_counting": {

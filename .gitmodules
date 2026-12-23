@@ -58,3 +58,7 @@
 	path = modules/local/summary
 	url = https://github.com/msagniez/modules_containers.git
 	branch = summary
+[submodule "modules/local/signature"]
+	path = modules/local/signature
+	url = https://github.com/msagniez/modules_containers.git
+	branch = SIGNATURE

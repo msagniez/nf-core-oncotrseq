@@ -2,6 +2,7 @@
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     nf-core/oncotrseq: Mapping Subworkflow
     - Handles mapping of reads to reference using minimap2 and downstream processing
+    - With --skip_mapping, takes aligned BAMs and only runs the downstream processing
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
 
@@ -13,6 +14,7 @@
 include { MINIMAP2_ALIGN as MINIMAP2_ALIGN_CDNA  } from '../../../modules/local/minimap2/main.nf'                   // minimap2 alignment for cDNA
 include { MINIMAP2_ALIGN as MINIMAP2_ALIGN_DRNA  } from '../../../modules/local/minimap2/main.nf'                   // minimap2 alignment for dRNA
 include { SAMTOOLS_TOBAM                         } from '../../../modules/local/samtools/main.nf'                   // Convert SAM to BAM
+include { SAMTOOLS_UNIQUE_TAGS                   } from '../../../subworkflows/local/utils/samtools_unique_tags.nf'  // Remove repeated tags
 include { SAMTOOLS_SORT                          } from '../../../modules/local/samtools/main.nf'                   // Sort BAM
 include { SAMTOOLS_COLLATE                       } from '../../../subworkflows/local/utils/samtools_collate.nf'     // Collate BAM
 include { SAMTOOLS_MERGE as SAMTOOLS_MERGE_CHUNK } from '../../../modules/local/samtools/main.nf'                   // Merge BAMs
@@ -26,6 +28,7 @@ include { QUARTO_SECTION                         } from '../../../modules/local/
 include { paramsSummaryMap                       } from 'plugin/nf-schema'                                          // Parameter summary
 include { paramsSummaryMultiqc                   } from '../../../subworkflows/nf-core/utils_nfcore_pipeline'       // MultiQC summary
 include { softwareVersionsToYAML                 } from '../../../subworkflows/nf-core/utils_nfcore_pipeline'       // Version reporting
+include { skipMapping                            } from '../../../subworkflows/local/utils_nfcore_oncotrseq_pipeline' // True with --skip_mapping
 include { methodsDescriptionText                 } from '../../../subworkflows/local/utils_nfcore_oncotrseq_pipeline' // Methods for MultiQC
 
 /*
@@ -47,61 +50,86 @@ workflow MAPPING {
         .map { meta, ref_name, ref_fasta, _ref_fai ->
             tuple(meta, ref_name, ref_fasta) }
 
-    SEQKIT_STATS(in_ch.map { meta, biotype, reads -> tuple(meta, reads) })
-    ch_seqkit_out = SEQKIT_STATS.out.stats
-
-    in_ch
-        .map { meta, biotype, reads ->
-            // Ensure 'reads' is a list and flatten it
-            def dir_list = reads instanceof List ? reads.flatten() : [reads]
-            def dir = file(dir_list[0])
-
-            if (dir.isDirectory()) {
-                // Collect all FASTQ files with common extensions
-                def files = dir.listFiles().findAll { f ->
-                    f.name ==~ /.*\.(fastq|fq)(\.gz)?$/
-                }
-                return tuple(meta, biotype, files)
-            } else {
-                return tuple(meta, biotype, [dir])
-            }
-        }
-        .set { in_ch }
-
-    in_ch_keyed  = in_ch.map { meta, biotype, fastq -> tuple(meta.id, meta, biotype, fastq) }
     ch_ref_keyed = ch_ref.map { meta, ref_name, ref_fasta -> tuple(meta.id, ref_name, ref_fasta) }
 
-    ch_mapping_in = in_ch_keyed
-        .combine(ch_ref_keyed, by: 0)
-        .map { sample_id, meta, biotype, fastq, ref_name, ref_fasta ->
-            def meta_ref = meta + [ref_name: ref_name]
-            tuple(meta_ref, biotype, fastq, ref_fasta)
+    if (skipMapping()) {
+
+        // --skip_mapping: in_ch holds one aligned BAM per sample (and timepoint), so
+        // only the steps after the alignment are run. ref_name is added as below.
+        ch_seqkit_out = Channel.empty()
+        ch_bam = in_ch
+            .map { meta, biotype, bam -> tuple(meta.id, meta, bam) }
+            .combine(ch_ref_keyed, by: 0)
+            .map { sample_id, meta, bam, ref_name, ref_fasta -> tuple(meta + [ref_name: ref_name], bam) }
+
+    } else {
+
+        SEQKIT_STATS(in_ch.map { meta, biotype, reads -> tuple(meta, reads) })
+        ch_seqkit_out = SEQKIT_STATS.out.stats
+
+        in_ch
+            .map { meta, biotype, reads ->
+                // Ensure 'reads' is a list and flatten it
+                def dir_list = reads instanceof List ? reads.flatten() : [reads]
+                def dir = file(dir_list[0])
+
+                if (dir.isDirectory()) {
+                    // Collect all FASTQ files with common extensions
+                    def files = dir.listFiles().findAll { f ->
+                        f.name ==~ /.*\.(fastq|fq)(\.gz)?$/
+                    }
+                    return tuple(meta, biotype, files)
+                } else {
+                    return tuple(meta, biotype, [dir])
+                }
+            }
+            .set { ch_reads }
+
+        in_ch_keyed  = ch_reads.map { meta, biotype, fastq -> tuple(meta.id, meta, biotype, fastq) }
+
+        ch_mapping_in = in_ch_keyed
+            .combine(ch_ref_keyed, by: 0)
+            .map { sample_id, meta, biotype, fastq, ref_name, ref_fasta ->
+                def meta_ref = meta + [ref_name: ref_name]
+                tuple(meta_ref, biotype, fastq, ref_fasta)
+        }
+
+        // Fork based on biotype to run different mapping strategies.
+        ch_mapping_in
+            .branch { meta, biotype, fastq, ref_fasta ->
+                drna: biotype == 'drna'
+                cdna: true
+            }
+            .set { ch_branched }
+
+        ch_mapping_drna = ch_branched.drna
+        ch_mapping_cdna = ch_branched.cdna
+
+        // Run minimap2 alignment
+        MINIMAP2_ALIGN_CDNA(ch_mapping_cdna.map { meta, biotype, fastq, ref_fasta -> tuple(meta, fastq, ref_fasta) })
+        MINIMAP2_ALIGN_DRNA(ch_mapping_drna.map { meta, biotype, fastq, ref_fasta -> tuple(meta, fastq, ref_fasta) })
+
+        //Merge channels back together
+        ch_mapping_out = Channel.empty()
+        ch_mapping_out = MINIMAP2_ALIGN_CDNA.out.sam
+            .mix(MINIMAP2_ALIGN_DRNA.out.sam)
+
+        // Convert SAM to BAM
+        SAMTOOLS_TOBAM(ch_mapping_out)
+
+        // Tags copied from the fastq headers (-y) can repeat those of minimap2, which
+        // makes ontime and oarfish fail
+        SAMTOOLS_UNIQUE_TAGS(SAMTOOLS_TOBAM.out.bamfile)
+        ch_bam = SAMTOOLS_UNIQUE_TAGS.out.bamfile
+
+        ch_versions = MINIMAP2_ALIGN_CDNA.out.versions
+            .mix(MINIMAP2_ALIGN_DRNA.out.versions)
+            .mix(SAMTOOLS_TOBAM.out.versions)
+            .mix(SAMTOOLS_UNIQUE_TAGS.out.versions)
     }
 
-    // Fork based on biotype to run different mapping strategies.
-    ch_mapping_in
-        .branch { meta, biotype, fastq, ref_fasta ->
-            drna: biotype == 'drna'
-            cdna: true
-        }
-        .set { ch_branched }
-
-    ch_mapping_drna = ch_branched.drna
-    ch_mapping_cdna = ch_branched.cdna
-
-    // Run minimap2 alignment
-    MINIMAP2_ALIGN_CDNA(ch_mapping_cdna.map { meta, biotype, fastq, ref_fasta -> tuple(meta, fastq, ref_fasta) })
-    MINIMAP2_ALIGN_DRNA(ch_mapping_drna.map { meta, biotype, fastq, ref_fasta -> tuple(meta, fastq, ref_fasta) })
-
-    //Merge channels back together
-    ch_mapping_out = Channel.empty()
-    ch_mapping_out = MINIMAP2_ALIGN_CDNA.out.sam
-        .mix(MINIMAP2_ALIGN_DRNA.out.sam)
-
-    // Convert SAM to BAM
-    SAMTOOLS_TOBAM(ch_mapping_out)
     // Sort and index BAM
-    SAMTOOLS_SORT(SAMTOOLS_TOBAM.out.bamfile)
+    SAMTOOLS_SORT(ch_bam)
     SAMTOOLS_INDEX_FULL(SAMTOOLS_SORT.out.sortedbam)
 
     bam_ch = SAMTOOLS_INDEX_FULL.out.bamfile_index
@@ -110,7 +138,7 @@ workflow MAPPING {
     CRAMINO_STATS(bam_ch)
 
     // Collate bam for downstream oarfish processing
-    SAMTOOLS_COLLATE(SAMTOOLS_TOBAM.out.bamfile)
+    SAMTOOLS_COLLATE(ch_bam)
 
 
     /*
@@ -203,9 +231,8 @@ workflow MAPPING {
     COLLECT VERSIONS
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
-    ch_versions = MINIMAP2_ALIGN_CDNA.out.versions
-        .mix(MINIMAP2_ALIGN_DRNA.out.versions)
-        .mix(SAMTOOLS_TOBAM.out.versions)
+    // Alignment versions are already in ch_versions, unless --skip_mapping
+    ch_versions = ch_versions
         .mix(SAMTOOLS_SORT.out.versions)
         .mix(SAMTOOLS_COLLATE.out.versions)
         .mix(SAMTOOLS_INDEX_FULL.out.versions)
@@ -218,7 +245,7 @@ workflow MAPPING {
     sortedbam      = bam_ch                             // Final sorted BAM with index
     collatedbam    = SAMTOOLS_COLLATE.out.collatedbam   // Collated BAM
     coverage       = CRAMINO_STATS.out.stats            // Coverage stats
-    seqkit         = ch_seqkit_out                      // Input fastq stats
+    seqkit         = ch_seqkit_out                      // Input fastq stats (empty with --skip_mapping)
     section        = QUARTO_SECTION.out.quarto_section  // Quarto section for mapping stats
     versions       = ch_versions                        // All tool versions
 }

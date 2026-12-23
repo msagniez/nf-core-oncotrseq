@@ -7,7 +7,9 @@ include { paramsSummaryMap          } from 'plugin/nf-schema'
 include { softwareVersionsToYAML    } from '../subworkflows/nf-core/utils_nfcore_pipeline'
 include { methodsDescriptionText    } from '../subworkflows/local/utils_nfcore_oncotrseq_pipeline'
 include { skipQuantif               } from '../subworkflows/local/utils_nfcore_oncotrseq_pipeline'
+include { skipMapping               } from '../subworkflows/local/utils_nfcore_oncotrseq_pipeline'
 include { CAT_FASTQ                 } from '../modules/local/utils/cat_fastq.nf'
+include { MERGE_BAMS                } from '../subworkflows/local/merge_bams/merge_bams.nf'
 include { DOWNSAMPLE                } from '../subworkflows/local/downsample/downsample.nf'
 include { MAPPING                   } from '../subworkflows/local/mapping/mapping.nf'
 include { QUANTIFYING               } from '../subworkflows/local/quantifying/quantifying.nf'
@@ -121,6 +123,19 @@ workflow ONCOTRSEQ {
             tuple(meta, biotype, input)
         }
 
+        // --skip_mapping: the samplesheet `input` column holds one aligned BAM or a
+        // directory of BAMs, merged into one BAM per sample. MAPPING then only sorts,
+        // indexes and collates it and runs cramino, before quantification.
+        def skip_mapping = skipMapping()
+
+        if (skip_mapping) {
+            log.info "Skipping mapping (--skip_mapping): starting from aligned BAM files."
+
+            MERGE_BAMS(ch_samplesheet)
+            ch_samplesheet = MERGE_BAMS.out.bam
+            ch_versions    = ch_versions.mix(MERGE_BAMS.out.versions)
+        }
+
         // Optional time-based downsampling: --downsamp 1h  or  --downsamp 1h,2h,72h,FULL
         // If --downsamp is not specified, the original samplesheet is used as-is.
         // Each sample is expanded into one copy per requested timepoint, tagged with
@@ -129,8 +144,13 @@ workflow ONCOTRSEQ {
         // itself is left untouched.
         if (params.downsamp) {
 
-            CAT_FASTQ(ch_samplesheet)
-            ch_samplesheet_cat = CAT_FASTQ.out.reads
+            // BAMs are already merged into one file per sample by MERGE_BAMS
+            if (skip_mapping) {
+                ch_samplesheet_cat = ch_samplesheet
+            } else {
+                CAT_FASTQ(ch_samplesheet)
+                ch_samplesheet_cat = CAT_FASTQ.out.reads
+            }
 
             ch_downsamp_times = Channel.fromList(parseDownsampParam(params.downsamp))
 
@@ -186,12 +206,8 @@ workflow ONCOTRSEQ {
         ch_sections = MAPPING.out.section
         ch_versions = ch_versions.mix(MAPPING.out.versions)
 
-        ch_samples = MAPPING.out.seqkit
-            .map { meta, stats ->
-                def meta_reduced = file(params.outdir).name
-                tuple(id: meta_reduced)
-            }
-            .unique()
+        // Report is named after --outdir
+        ch_samples = Channel.of( tuple(id: file(params.outdir).name) )
     }
 
 

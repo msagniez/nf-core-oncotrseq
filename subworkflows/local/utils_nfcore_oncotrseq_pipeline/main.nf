@@ -34,11 +34,13 @@ include { SAMTOOLS_FAIDX as SAMTOOLS_FAIDX_CLASSIF } from '../../../modules/loca
 //   - a directory containing one or more fastq files, or
 //   - a single matrix file (matched against MATRIX_EXTENSIONS_REGEX).
 // Directories are only ever treated as fastq input - a matrix is always a
-// single file. With --skip_quantif the matrix is a transcript-level
+// single file. With --skip_mapping, `input_file` is instead a single aligned BAM
+// file or a directory of BAM files (BAM_EXTENSIONS_REGEX), merged per sample. With --skip_quantif the matrix is a transcript-level
 // quantification file, whose extension depends on the `quantifier` column:
 //   oarfish .quant | salmon/sailfish quant.sf | kallisto abundance.tsv
 //   rsem *.isoforms.results | stringtie t_data.ctab
 def FASTQ_EXTENSIONS_REGEX  = /.*\.(fastq|fq)(\.gz)?$/
+def BAM_EXTENSIONS_REGEX    = /.*\.bam$/
 def MATRIX_EXTENSIONS_REGEX = /.*\.(csv|tsv|quant|sf|results|ctab)(\.gz)?$/
 
 // Accepted biotypes for classification
@@ -64,6 +66,17 @@ def UCSC_ALLOWED_GENOMES  = ['hg38', 'hg19', 'hs1']
 //
 def skipQuantif() {
     return ['skip_quantif', 'skip-quantif', 'skipQuantif'].any { k ->
+        params.containsKey(k) && params[k]?.toString()?.toLowerCase() == 'true'
+    }
+}
+
+//
+// True when only mapping must be skipped: the samplesheet `input` column then holds
+// aligned BAM files. Accepts --skip_mapping and --skip-mapping (see above).
+// --skip_quantif already skips mapping and starts later, so it takes precedence.
+//
+def skipMapping() {
+    return !skipQuantif() && ['skip_mapping', 'skip-mapping', 'skipMapping'].any { k ->
         params.containsKey(k) && params[k]?.toString()?.toLowerCase() == 'true'
     }
 }
@@ -146,28 +159,31 @@ workflow PIPELINE_INITIALISATION {
     }
 
     //
-    // Resolve a fastq `input_file` value that may be either a single fastq file
-    // or a directory containing one or more fastq files. Directories are searched
+    // Resolve an `input_file` value that may be either a single file or a directory
+    // containing one or more fastq files (BAM files with --skip_mapping). Directories are searched
     // non-recursively and every matching file is returned, sorted by name so that
     // ordering (e.g. R1/R2, lane splits) is deterministic across runs.
     //
-    def resolveFastqInput = { input_file, meta ->
+    def resolveReadsInput = { input_file, meta ->
         if (!input_file.isDirectory()) {
             return input_file
         }
 
-        def fastqs = input_file
+        def regex = skipMapping() ? BAM_EXTENSIONS_REGEX : FASTQ_EXTENSIONS_REGEX
+        def files = input_file
             .listFiles()
-            ?.findAll { it.isFile() && it.name ==~ FASTQ_EXTENSIONS_REGEX }
+            ?.findAll { it.isFile() && it.name ==~ regex }
             ?.sort { it.name }
 
-        if (!fastqs) {
+        if (!files) {
             throw new IllegalArgumentException(
-                "No fastq files (.fastq/.fq[.gz]) found in directory '${input_file}' for sample '${meta.id}'"
+                "No ${skipMapping() ? 'BAM files (.bam)' : 'fastq files (.fastq/.fq[.gz])'} found in directory " +
+                "'${input_file}' for sample '${meta.id}'" +
+                (skipMapping() ? '' : ' (aligned BAM files are only accepted with --skip_mapping)')
             )
         }
 
-        return fastqs
+        return files
     }
 
     //
@@ -200,7 +216,24 @@ workflow PIPELINE_INITIALISATION {
             def is_dir    = input_file.isDirectory()
             def is_fastq  = is_dir || (input_file.name ==~ FASTQ_EXTENSIONS_REGEX)
             def is_matrix = !is_dir && (input_file.name ==~ MATRIX_EXTENSIONS_REGEX)
-            if (!is_fastq && !is_matrix) {
+            def is_bam    = !is_dir && (input_file.name ==~ BAM_EXTENSIONS_REGEX)
+
+            // --skip_mapping starts from aligned reads: every row must be a BAM file or
+            // a directory of BAM files.
+            if (skipMapping() && !is_dir && !is_bam) {
+                throw new IllegalArgumentException(
+                    "--skip_mapping is set but the input of sample '${meta.id}' is '${input_file.name}': " +
+                    "provide an aligned BAM file (.bam) or a directory of BAM files instead"
+                )
+            }
+            if (is_bam && !skipMapping()) {
+                throw new IllegalArgumentException(
+                    "Sample '${meta.id}' has BAM input '${input_file.name}', which is only accepted with --skip_mapping" +
+                    (skipQuantif() ? " (and without --skip_quantif)" : "")
+                )
+            }
+
+            if (!is_fastq && !is_matrix && !is_bam) {
                 throw new IllegalArgumentException(
                     "Unsupported input file '${input_file.name}' for sample '${meta.id}': " +
                     "expected a fastq file/directory (.fastq/.fq[.gz]) or a matrix (.csv/.tsv[.gz])"
@@ -216,16 +249,16 @@ workflow PIPELINE_INITIALISATION {
                 )
             }
 
-            // Fastq samples are always quantified by this pipeline with oarfish, so a
+            // Fastq and BAM samples are always quantified by this pipeline with oarfish, so a
             // different `quantifier` value has no effect there.
-            if (is_fastq && meta.quantifier && meta.quantifier != 'oarfish') {
-                log.warn("Sample '${meta.id}': quantifier '${meta.quantifier}' is ignored for fastq input " +
+            if ((is_fastq || is_bam) && meta.quantifier && meta.quantifier != 'oarfish') {
+                log.warn("Sample '${meta.id}': quantifier '${meta.quantifier}' is ignored for fastq/BAM input " +
                     "(the pipeline quantifies with oarfish); it only applies with --skip_quantif")
             }
 
-            // For a directory, expand to the list of fastq files it contains.
-            // For a single file (fastq or matrix), pass it through unchanged.
-            def resolved_input_file = is_dir ? resolveFastqInput(input_file, meta) : input_file
+            // For a directory, expand to the list of fastq (or BAM) files it contains.
+            // For a single file (fastq, BAM or matrix), pass it through unchanged.
+            def resolved_input_file = is_dir ? resolveReadsInput(input_file, meta) : input_file
 
             // Classification reference (fasta) and its annotation (gtf) are a separate
             // reference from the alignment genome (ref_genome / genome_fasta below),
@@ -242,6 +275,8 @@ workflow PIPELINE_INITIALISATION {
     // was already validated above, so this only routes. A resolved fastq directory
     // comes through as a List<File> (never true for a matrix), so that alone is
     // enough to route it to the fastq branch without re-checking extensions.
+    // BAM input (--skip_mapping) follows the fastq branch: it needs the same
+    // references, only the alignment itself is skipped.
     // ref_classif/gtf are kept in both branches; only ref_genome (alignment-only)
     // is dropped for matrix.
     //
@@ -257,7 +292,7 @@ workflow PIPELINE_INITIALISATION {
 
     ch_samplesheet_raw
         .branch { meta, biotype, tumor_type, input_file, ref_genome, ref_classif, gtf ->
-            fastq:  (input_file instanceof List) || (input_file.name ==~ FASTQ_EXTENSIONS_REGEX)
+            fastq:  (input_file instanceof List) || (input_file.name ==~ FASTQ_EXTENSIONS_REGEX) || (input_file.name ==~ BAM_EXTENSIONS_REGEX)
                 return [ meta, biotype, tumor_type, input_file, ref_genome, ref_classif, gtf ]
             matrix: true
                 return [ meta + [ref_name: genomeLabel(ref_genome)], biotype, tumor_type, input_file, ref_classif, gtf ]
@@ -471,7 +506,7 @@ workflow PIPELINE_INITIALISATION {
 
 
     emit:
-    fastq                        = ch_samplesheet_fastq      // (meta, biotype, tumor_type, input_file, ref_genome, ref_classif, gtf) - fastq samples only
+    fastq                        = ch_samplesheet_fastq      // (meta, biotype, tumor_type, input_file, ref_genome, ref_classif, gtf) - fastq samples, or BAM samples with --skip_mapping
     matrix                       = ch_samplesheet_matrix     // (meta, biotype, tumor_type, input_file, ref_classif, gtf) - matrix samples only for skip_quantification entry
     genome_fasta                 = ch_genome_final           // (meta, ref, fasta, fai)        - alignment genome, fastq only
     ref_classif                  = ch_classif_final          // (meta, fasta, gtf, fai)   - classification reference, all samples

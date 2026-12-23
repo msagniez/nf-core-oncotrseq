@@ -41,7 +41,7 @@
                 "type": "string",
                 "format": "path",
                 "exists": true,
-                "errorMessage": "fastq, bam file or quantification file path must be provided"
+                "errorMessage": "Path to a fastq file/directory, an aligned BAM file/directory (with --skip_mapping) or a quantification file (with --skip_quantif) must be provided"
             },
             "ref_genome": {
                 "type": ["string", "null"],

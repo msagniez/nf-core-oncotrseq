@@ -10,7 +10,9 @@
     IMPORT MODULES / SUBWORKFLOWS / FUNCTIONS
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
-include { ONTIME_RANGE_FILTER_FASTQ              } from '../../../modules/local/ontime/main.nf'                     // ontime downsampling
+include { ONTIME_RANGE_FILTER_FASTQ              } from '../../../modules/local/ontime/main.nf'                     // ontime downsampling (fastq)
+include { ONTIME_RANGE_FILTER                    } from '../../../modules/local/ontime/main.nf'                     // ontime downsampling (BAM, --skip_mapping)
+include { skipMapping                            } from '../../../subworkflows/local/utils_nfcore_oncotrseq_pipeline' // True with --skip_mapping
 include { paramsSummaryMap                       } from 'plugin/nf-schema'                                          // Parameter summary
 include { softwareVersionsToYAML                 } from '../../../subworkflows/nf-core/utils_nfcore_pipeline'       // Version reporting
 
@@ -45,10 +47,22 @@ workflow DOWNSAMPLE {
         }
 
     // Downsample reads using ontime
-    ONTIME_RANGE_FILTER_FASTQ(ch_ontime_in)
+    if (skipMapping()) {
+        // Input is BAM. ontime reads the file from start to end and needs no index,
+        // hence the empty list given for it.
+        ONTIME_RANGE_FILTER(
+            ch_ontime_in.map { meta, bam, from, to -> tuple(meta, bam, [], from, to) }
+        )
+        ch_ontime_out      = ONTIME_RANGE_FILTER.out.bam
+        ch_ontime_versions = ONTIME_RANGE_FILTER.out.versions
+    } else {
+        ONTIME_RANGE_FILTER_FASTQ(ch_ontime_in)
+        ch_ontime_out      = ONTIME_RANGE_FILTER_FASTQ.out.fastq
+        ch_ontime_versions = ONTIME_RANGE_FILTER_FASTQ.out.versions
+    }
 
     //Add biotype back to the downsamp channel
-    downsampled_ch = ONTIME_RANGE_FILTER_FASTQ.out.fastq
+    downsampled_ch = ch_ontime_out
         .map { meta, input ->
             def biotype = meta.biotype
             def clean_meta = meta.clone()
@@ -63,7 +77,7 @@ workflow DOWNSAMPLE {
         .mix(ch_full_out)
 
     // Collect versions from all modules
-    ch_versions = ONTIME_RANGE_FILTER_FASTQ.out.versions
+    ch_versions = ch_ontime_versions
 
 
     emit:
