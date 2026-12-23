@@ -231,6 +231,12 @@
             "exists": true,
             "description": "Directory of the SIGNATURE models and reference data (B-ALL and T-ALL sub-directories). They cannot be shared and are not provided with the pipeline: SIGNATURE is not run if this is not set."
         },
+        "fusilli_list": {
+            "type": "string",
+            "format": "file-path",
+            "exists": true,
+            "description": "BED file of the genes to look for with FUSILLI (GRCh38 positions; tab-separated chromosome, start, end, gene). Chromosomes can be named chr1 or NC_000001.11. Any pair of these genes is reported. Default: only the known B-ALL fusions provided with FUSILLI."
+        },
         "minimap2_extra_args": {
             "type": "string",
             "description": "Options added to the minimap2 command, e.g. \"-K 50M\" to use less memory"
