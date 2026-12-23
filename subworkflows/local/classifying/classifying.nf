@@ -57,6 +57,18 @@ def sampleLabel(meta) {
     return meta.timepoint ? "${meta.sample}_${meta.timepoint}".toString() : meta.sample.toString()
 }
 
+// True if a value of the ALLcatchR BCR-ABL1 table passes the cut-off set by ALLcatchR
+// (package ALLCatchRbcrabl1). row: the whole table, as [column: value].
+// The other columns (ML_*, NN_*, BlastCounts, cell stages) have no cut-off.
+def passesAllcatchrCutoff(column, value, row) {
+    if (column == 'Score') return row.Confidence in ['candidate', 'high-confidence']  // cut-off depends on the subtype
+    if (column ==~ /BCR_ABL1_.*_score/) return value ==~ /[0-9.;]+/                   // only holds scores that pass, or a text
+    if (!value.isNumber()) return false
+    if (column in ['Score_sex', 'ScoreImmuno']) return value.toDouble() >= 0.5
+    if (column.startsWith('bcrabl1_')) return value.toDouble() > 0.55
+    return false
+}
+
 // Markdown describing, in the report, how the classifiers of a sample were chosen.
 // To update when the AML classifiers are added.
 def strategyText(tumor_type, mnm, allcatchr_lineage) {
@@ -277,9 +289,9 @@ workflow CLASSIFYING {
     // -------------------------------------------------------------------------
     // Report: Classification section, one tab per sample with its strategy, plot and table.
     // QUARTO_SECTION concatenates its inputs in the order given, so the section is built from
-    // ordered fragments:  open tabset | sample: title + strategy, plot, table | ... | close tabset
+    // ordered fragments:  open tabset | sample: title + strategy, plot, table(s) | ... | close tabset
     // meta is that of the report (id = project), plus the position of the fragment:
-    // order (0 open, 1 samples, 2 close), sample and part (1 text, 2 plot, 3 table)
+    // order (0 open, 1 samples, 2 close), sample and part (1 text, 2 plot, 3 table, 4 BCR-ABL1 table)
     // -------------------------------------------------------------------------
     def project = file(params.outdir).name
     def report_section = 'Classification'
@@ -308,11 +320,36 @@ workflow CLASSIFYING {
         }
     )
 
-    QUARTO_TABLE(
-        ch_summary_csv.map { meta, csv ->
+    ch_report_table = ch_summary_csv
+        .map { meta, csv ->
             tuple([id: project, order: 1, sample: meta.id, part: 3], csv, "Classification results of ${sampleLabel(meta)} (PASS if the score is higher than or equal to the cut-off of the model)", true, report_section, "${meta.id}-table")
         }
-    )
+
+    // Full ALLcatchR BCR-ABL1 results, only for samples with BCR-ABL1 results in their summary.
+    // One row of over 70 columns: written as one line per column to be readable.
+    ch_bcrabl1_reported = ch_summary_csv
+        .filter { meta, csv -> csv.readLines().any { line -> line.tokenize(',')[1] == 'ALLcatchR_bcrabl1' } }
+        .join(ALLCATCHR.out.bcrabl1)
+        .map { meta, csv, bcrabl1 -> tuple("${meta.id}_BCR-ABL1-full.tsv".toString(), meta, bcrabl1) }
+
+    ch_bcrabl1_table = ch_bcrabl1_reported
+        .collectFile { name, meta, bcrabl1 ->
+            def (columns, values) = bcrabl1.readLines().take(2).collect { line -> line.split('\t', -1)*.replace('"', '') }
+            def row   = [columns, values].transpose().collectEntries()
+            def lines = row.collect { column, value ->
+                def shown = column == 'sample' ? sampleLabel(meta) : value
+                // Markdown, rendered by quarto: bold and green
+                "${column}\t${passesAllcatchrCutoff(column, value, row) ? "[**${shown}**]{style=\"color:#1a7f37\"}" : shown}"
+            }
+            [ name, (['Column\tValue'] + lines).join('\n') + '\n' ]
+        }
+        .map { table -> tuple(table.name, table) }
+        .join(ch_bcrabl1_reported.map { name, meta, bcrabl1 -> tuple(name, meta) })
+        .map { name, table, meta ->
+            tuple([id: project, order: 1, sample: meta.id, part: 4], table, "Full ALLcatchR BCR-ABL1 results of ${sampleLabel(meta)} (in bold green, scores that pass the cut-off set by ALLcatchR)", true, report_section, "${meta.id}-table-bcrabl1")
+        }
+
+    QUARTO_TABLE(ch_report_table.mix(ch_bcrabl1_table))
 
     QUARTO_SECTION(
         QUARTO_TEXT.out.quarto_text

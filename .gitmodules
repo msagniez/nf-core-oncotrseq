@@ -62,3 +62,7 @@
 	path = modules/local/signature
 	url = https://github.com/msagniez/modules_containers.git
 	branch = SIGNATURE
+[submodule "modules/local/FUSILLI"]
+	path = modules/local/FUSILLI
+	url = https://github.com/msagniez/modules_containers.git
+	branch = FUSILLI
