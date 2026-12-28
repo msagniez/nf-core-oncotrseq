@@ -29,6 +29,7 @@ include { paramsSummaryMap                       } from 'plugin/nf-schema'      
 include { paramsSummaryMultiqc                   } from '../../../subworkflows/nf-core/utils_nfcore_pipeline'       // MultiQC summary
 include { softwareVersionsToYAML                 } from '../../../subworkflows/nf-core/utils_nfcore_pipeline'       // Version reporting
 include { skipMapping                            } from '../../../subworkflows/local/utils_nfcore_oncotrseq_pipeline' // True with --skip_mapping
+include { timepointRank                          } from '../../../subworkflows/local/utils_nfcore_oncotrseq_pipeline' // Order of the timepoints
 include { methodsDescriptionText                 } from '../../../subworkflows/local/utils_nfcore_oncotrseq_pipeline' // Methods for MultiQC
 
 /*
@@ -173,22 +174,24 @@ workflow MAPPING {
     ch_mean_coverage = ch_cramino_parsed
         .map { meta, stats -> tuple(meta, stats['Mean coverage'] ?: 'NA') }
 
+    // One table per sample, with all its timepoints
     ch_cramino_summary = ch_cramino_parsed
-    .map { meta, stats ->
-        def project = file(params.outdir).name
-        tuple(project, meta, stats)
-    }
-    .collectFile(sort: true) { project, meta, stats ->
-        def sample  = meta.timepoint ? "${meta.id}_${meta.timepoint}" : meta.id
-        def refname = meta.ref_name.toString().replaceAll(/\.(fa|fasta)(\.gz)?$/, '')
-        def row = ([sample, refname] + desired_stats.collect { stats[it] ?: 'NA' }).join('\t')
-        return [ "${project}_mapping_stats.tsv", "${row}\n" ]
-    }
+        .map { meta, stats ->
+            def sample  = meta.timepoint ? "${meta.id}_${meta.timepoint}" : meta.id
+            def refname = meta.ref_name.toString().replaceAll(/\.(fa|fasta)(\.gz)?$/, '')
+            def row = ([sample, refname] + desired_stats.collect { stats[it] ?: 'NA' }).join('\t')
+            tuple(meta.id.toString(), [timepointRank(meta.timepoint), row])
+        }
+        .groupTuple()
+        .collectFile { sample_id, rows ->
+            def sorted = rows.toSorted { x, y -> x[0] <=> y[0] ?: x[1] <=> y[1] }
+            [ "${sample_id}_mapping_stats.tsv", sorted.collect { it[1] }.join('\n') + '\n' ]
+        }
 
     ch_quarto_table = ch_cramino_summary
         .map { table ->
-            def meta_project = table.name.replace('_mapping_stats.tsv', '')
-            tuple(id: meta_project, table)
+            def sample_id = table.name.replace('_mapping_stats.tsv', '')
+            tuple(id: sample_id, table)
         }
         .map { meta, table ->
             def caption   = "Summary mapping stats for ${meta.id} on BAM files"

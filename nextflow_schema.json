@@ -231,11 +231,44 @@
             "exists": true,
             "description": "Directory of the SIGNATURE models and reference data (B-ALL and T-ALL sub-directories). They cannot be shared and are not provided with the pipeline: SIGNATURE is not run if this is not set."
         },
+        "fusion_min_reads": {
+            "type": "integer",
+            "minimum": 1,
+            "default": 3,
+            "description": "Minimum number of supporting reads of the fusions shown in the report. Applied to all fusion detection tools. The files published for each tool are not filtered."
+        },
         "fusilli_list": {
             "type": "string",
             "format": "file-path",
             "exists": true,
             "description": "BED file of the genes to look for with FUSILLI (GRCh38 positions; tab-separated chromosome, start, end, gene). Chromosomes can be named chr1 or NC_000001.11. Any pair of these genes is reported. Default: only the known B-ALL fusions provided with FUSILLI."
+        },
+        "jaffal_refs": {
+            "type": "string",
+            "format": "directory-path",
+            "exists": true,
+            "description": "Directory of the JAFFA reference files (genome, transcriptome and their indexes). Default: the files made for JAFFA 2.5 for the genome of each sample (hg38 or hs1) are downloaded once and kept in --reference_cache_dir."
+        },
+        "skip_jaffal": {
+            "type": "boolean",
+            "description": "Do not run JAFFAL.",
+            "default": false
+        },
+        "reference_cache_dir": {
+            "type": "string",
+            "format": "directory-path",
+            "description": "Directory where the reference files downloaded by the pipeline are kept (jaffal_refs sub-directory, 5 GB per genome). Default: the launch directory."
+        },
+        "jaffal_script": {
+            "type": "string",
+            "format": "file-path",
+            "exists": true,
+            "description": "Script used instead of the JAFFAL.groovy of the container. It must be made from the same version of JAFFA as the container."
+        },
+        "jaffal_container": {
+            "type": "string",
+            "description": "Container of JAFFAL: an image, or a local .sif file. Its version of JAFFA must match the reference files.",
+            "default": "docker.io/davidsongroup/jaffa:2.5"
         },
         "minimap2_extra_args": {
             "type": "string",

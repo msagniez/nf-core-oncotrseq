@@ -81,7 +81,13 @@ def skipMapping() {
     }
 }
 
-
+//
+// Position of a timepoint in the report: by number of hours (1h, 6h, 24h), then the others (FULL)
+//
+def timepointRank(timepoint) {
+    def matcher = timepoint?.toString() =~ /^(\d+)h$/
+    return matcher.matches() ? matcher.group(1).toInteger() : Integer.MAX_VALUE
+}
 
 workflow PIPELINE_INITIALISATION {
 

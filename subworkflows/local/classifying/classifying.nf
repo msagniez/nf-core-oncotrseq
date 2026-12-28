@@ -28,6 +28,7 @@ include { QUARTO_SECTION                                       } from '../../../
 include { paramsSummaryMap                                     } from 'plugin/nf-schema'                                            // Parameter summary
 include { paramsSummaryMultiqc                                 } from '../../../subworkflows/nf-core/utils_nfcore_pipeline'         // MultiQC summary
 include { softwareVersionsToYAML                               } from '../../../subworkflows/nf-core/utils_nfcore_pipeline'         // Version reporting
+include { timepointRank                                        } from '../../../subworkflows/local/utils_nfcore_oncotrseq_pipeline' // Order of the timepoints
 include { methodsDescriptionText                               } from '../../../subworkflows/local/utils_nfcore_oncotrseq_pipeline' // Methods for MultiQC
 
 /*
@@ -55,6 +56,11 @@ def mnmRoute(lineage, probability) {
 // meta.id also holds the reference, annotation and quantifier, and only names files.
 def sampleLabel(meta) {
     return meta.timepoint ? "${meta.sample}_${meta.timepoint}".toString() : meta.sample.toString()
+}
+
+// Markdown of a value that passes a cut-off, rendered by quarto: bold and green
+def highlight(value) {
+    return "[**${value}**]{style=\"color:#1a7f37\"}".toString()
 }
 
 // True if a value of the ALLcatchR BCR-ABL1 table passes the cut-off set by ALLcatchR
@@ -287,13 +293,13 @@ workflow CLASSIFYING {
     ch_summary_png = CLASSIF_SUMMARY.out.png.map { meta, png -> tuple(usual_meta(meta), png) }
 
     // -------------------------------------------------------------------------
-    // Report: Classification section, one tab per sample with its strategy, plot and table.
-    // QUARTO_SECTION concatenates its inputs in the order given, so the section is built from
-    // ordered fragments:  open tabset | sample: title + strategy, plot, table(s) | ... | close tabset
-    // meta is that of the report (id = project), plus the position of the fragment:
-    // order (0 open, 1 samples, 2 close), sample and part (1 text, 2 plot, 3 table, 4 BCR-ABL1 table)
+    // Report: Classification section of each sample, one tab per timepoint with its strategy, plot
+    // and table. QUARTO_SECTION concatenates its inputs in the order given, so the section is built
+    // from ordered fragments:  open tabset | timepoint: title + strategy, plot, table(s) | ... | close
+    // meta is that of the report (id = sample), plus the position of the fragment:
+    // order (0 open, 1 results, 2 close), rank (timepoint), result (usual meta.id) and
+    // part (1 text, 2 plot, 3 table, 4 BCR-ABL1 table)
     // -------------------------------------------------------------------------
-    def project = file(params.outdir).name
     def report_section = 'Classification'
 
     ch_strategy = ch_tumor_type
@@ -301,28 +307,37 @@ workflow CLASSIFYING {
         .join(ch_allcatchr_predictions, remainder: true)
         .map { meta, tumor_type, mnm, allcatchr_lineage -> tuple(meta, strategyText(tumor_type, mnm, allcatchr_lineage)) }
 
-    // Joined to the summary: a sample without results gets no tab
+    // Joined to the summary: a timepoint without results gets no tab, and a
+    // sample without results no section
     ch_report_text = ch_strategy
         .join(ch_summary_csv)
         .map { meta, strategy, csv ->
-            tuple([id: project, order: 1, sample: meta.id, part: 1], "\n## ${sampleLabel(meta)}\n\n${strategy}\n", report_section, "${meta.id}-strategy")
+            tuple([id: meta.sample.toString(), order: 1, rank: timepointRank(meta.timepoint), result: meta.id, part: 1], "\n## ${meta.timepoint ?: meta.sample}\n\n${strategy}\n", report_section, "${meta.id}-strategy")
         }
-        .mix(Channel.of(
-            tuple([id: project, order: 0, sample: '', part: 0], "::: {.panel-tabset}\n", report_section, 'tabset-open'),
-            tuple([id: project, order: 2, sample: '', part: 0], "\n:::\n", report_section, 'tabset-close')
-        ))
+        .mix(ch_summary_csv.map { meta, csv -> meta.sample.toString() }.unique().flatMap { sample -> [
+            tuple([id: sample, order: 0, rank: 0, result: '', part: 0], "::: {.panel-tabset}\n", report_section, 'tabset-open'),
+            tuple([id: sample, order: 2, rank: 0, result: '', part: 0], "\n:::\n", report_section, 'tabset-close')
+        ] })
 
     QUARTO_TEXT(ch_report_text)
 
     QUARTO_FIGURE(
         ch_summary_png.map { meta, png ->
-            tuple([id: project, order: 1, sample: meta.id, part: 2], png, "Classification summary of ${sampleLabel(meta)} (dashed lines are the cut-offs of the models)", report_section, "${meta.id}-plot")
+            tuple([id: meta.sample.toString(), order: 1, rank: timepointRank(meta.timepoint), result: meta.id, part: 2], png, "Classification summary of ${sampleLabel(meta)} (dashed lines are the cut-offs of the models)", report_section, "${meta.id}-plot")
         }
     )
 
+    // PASS (last column, cutoff_status) is highlighted in the report only: the published summary
+    // is not changed
     ch_report_table = ch_summary_csv
-        .map { meta, csv ->
-            tuple([id: project, order: 1, sample: meta.id, part: 3], csv, "Classification results of ${sampleLabel(meta)} (PASS if the score is higher than or equal to the cut-off of the model)", true, report_section, "${meta.id}-table")
+        .collectFile { meta, csv ->
+            def pass = '"' + highlight('PASS').replace('"', '""') + '"'    // quoted, as needed in a CSV
+            [ "${meta.id}_report-table.csv", csv.readLines().collect { line -> line.endsWith(',PASS') ? line[0..-5] + pass : line }.join('\n') + '\n' ]
+        }
+        .map { table -> tuple(table.name, table) }
+        .join(ch_summary_csv.map { meta, csv -> tuple("${meta.id}_report-table.csv".toString(), meta) })
+        .map { name, csv, meta ->
+            tuple([id: meta.sample.toString(), order: 1, rank: timepointRank(meta.timepoint), result: meta.id, part: 3], csv, "Classification results of ${sampleLabel(meta)} (PASS if the score is higher than or equal to the cut-off of the model)", true, report_section, "${meta.id}-table")
         }
 
     // Full ALLcatchR BCR-ABL1 results, only for samples with BCR-ABL1 results in their summary.
@@ -338,15 +353,14 @@ workflow CLASSIFYING {
             def row   = [columns, values].transpose().collectEntries()
             def lines = row.collect { column, value ->
                 def shown = column == 'sample' ? sampleLabel(meta) : value
-                // Markdown, rendered by quarto: bold and green
-                "${column}\t${passesAllcatchrCutoff(column, value, row) ? "[**${shown}**]{style=\"color:#1a7f37\"}" : shown}"
+                "${column}\t${passesAllcatchrCutoff(column, value, row) ? highlight(shown) : shown}"
             }
             [ name, (['Column\tValue'] + lines).join('\n') + '\n' ]
         }
         .map { table -> tuple(table.name, table) }
         .join(ch_bcrabl1_reported.map { name, meta, bcrabl1 -> tuple(name, meta) })
         .map { name, table, meta ->
-            tuple([id: project, order: 1, sample: meta.id, part: 4], table, "Full ALLcatchR BCR-ABL1 results of ${sampleLabel(meta)} (in bold green, scores that pass the cut-off set by ALLcatchR)", true, report_section, "${meta.id}-table-bcrabl1")
+            tuple([id: meta.sample.toString(), order: 1, rank: timepointRank(meta.timepoint), result: meta.id, part: 4], table, "Full ALLcatchR BCR-ABL1 results of ${sampleLabel(meta)} (in bold green, scores that pass the cut-off set by ALLcatchR)", true, report_section, "${meta.id}-table-bcrabl1")
         }
 
     QUARTO_TABLE(ch_report_table.mix(ch_bcrabl1_table))
@@ -355,12 +369,16 @@ workflow CLASSIFYING {
         QUARTO_TEXT.out.quarto_text
             .mix(QUARTO_FIGURE.out.quarto_figure)
             .mix(QUARTO_TABLE.out.quarto_table)
-            .toList()
-            .map { fragments ->
-                def sorted = fragments.toSorted { a, b ->
-                    a[0].order <=> b[0].order ?: a[0].sample <=> b[0].sample ?: a[0].part <=> b[0].part
+            .map { position, section, inputs -> tuple(position.id, position, inputs) }
+            .groupTuple()
+            .map { sample, positions, inputs ->
+                def sorted = [positions, inputs].transpose().toSorted { a, b ->
+                    a[0].order <=> b[0].order ?: a[0].rank <=> b[0].rank ?: a[0].result <=> b[0].result ?: a[0].part <=> b[0].part
                 }
-                tuple([id: project], report_section, sorted.collect { it[2] }, "Results of the classifiers for each sample")
+                // No need for tabs with a single result
+                def several = positions.findAll { it.order == 1 }*.result.unique().size() > 1
+                def shown   = sorted.findAll { several || it[0].order == 1 }
+                tuple([id: sample], report_section, shown.collect { it[1] }, "Results of the classifiers for ${sample}".toString())
             }
     )
 
@@ -381,7 +399,7 @@ workflow CLASSIFYING {
 
     emit:
     classif        = ch_summary_csv                     // [ meta, summary csv ] per sample
-    section        = QUARTO_SECTION.out.quarto_section  // Quarto section with one tab per sample
+    section        = QUARTO_SECTION.out.quarto_section  // One Quarto section per sample, with one tab per timepoint
     versions       = ch_versions                        // All tool versions
 }
 /*
