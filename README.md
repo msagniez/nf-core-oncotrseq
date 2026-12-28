@@ -5,100 +5,246 @@
   </picture>
 </h1>
 
-[![GitHub Actions CI Status](https://github.com/nf-core/oncotrseq/actions/workflows/nf-test.yml/badge.svg)](https://github.com/nf-core/oncotrseq/actions/workflows/nf-test.yml)
-[![GitHub Actions Linting Status](https://github.com/nf-core/oncotrseq/actions/workflows/linting.yml/badge.svg)](https://github.com/nf-core/oncotrseq/actions/workflows/linting.yml)[![AWS CI](https://img.shields.io/badge/CI%20tests-full%20size-FF9900?labelColor=000000&logo=Amazon%20AWS)](https://nf-co.re/oncotrseq/results)[![Cite with Zenodo](http://img.shields.io/badge/DOI-10.5281/zenodo.XXXXXXX-1073c8?labelColor=000000)](https://doi.org/10.5281/zenodo.XXXXXXX)
-[![nf-test](https://img.shields.io/badge/unit_tests-nf--test-337ab7.svg)](https://www.nf-test.com)
-
-[![Nextflow](https://img.shields.io/badge/version-%E2%89%A524.10.5-green?style=flat&logo=nextflow&logoColor=white&color=%230DC09D&link=https%3A%2F%2Fnextflow.io)](https://www.nextflow.io/)
+[![Nextflow](https://img.shields.io/badge/version-%E2%89%A524.04.2-green?style=flat&logo=nextflow&logoColor=white&color=%230DC09D&link=https%3A%2F%2Fnextflow.io)](https://www.nextflow.io/)
 [![nf-core template version](https://img.shields.io/badge/nf--core_template-3.3.2-green?style=flat&logo=nfcore&logoColor=white&color=%2324B064&link=https%3A%2F%2Fnf-co.re)](https://github.com/nf-core/tools/releases/tag/3.3.2)
-[![run with conda](http://img.shields.io/badge/run%20with-conda-3EB049?labelColor=000000&logo=anaconda)](https://docs.conda.io/en/latest/)
 [![run with docker](https://img.shields.io/badge/run%20with-docker-0db7ed?labelColor=000000&logo=docker)](https://www.docker.com/)
-[![run with singularity](https://img.shields.io/badge/run%20with-singularity-1d355c.svg?labelColor=000000)](https://sylabs.io/docs/)
-[![Launch on Seqera Platform](https://img.shields.io/badge/Launch%20%F0%9F%9A%80-Seqera%20Platform-%234256e7)](https://cloud.seqera.io/launch?pipeline=https://github.com/nf-core/oncotrseq)
-
-[![Get help on Slack](http://img.shields.io/badge/slack-nf--core%20%23oncotrseq-4A154B?labelColor=000000&logo=slack)](https://nfcore.slack.com/channels/oncotrseq)[![Follow on Bluesky](https://img.shields.io/badge/bluesky-%40nf__core-1185fe?labelColor=000000&logo=bluesky)](https://bsky.app/profile/nf-co.re)[![Follow on Mastodon](https://img.shields.io/badge/mastodon-nf__core-6364ff?labelColor=FFFFFF&logo=mastodon)](https://mstdn.science/@nf_core)[![Watch on YouTube](http://img.shields.io/badge/youtube-nf--core-FF0000?labelColor=000000&logo=youtube)](https://www.youtube.com/c/nf-core)
+[![run with apptainer](https://img.shields.io/badge/run%20with-apptainer-1d355c.svg?labelColor=000000)](https://apptainer.org/)
 
 ## Introduction
 
-**nf-core/oncotrseq** is a bioinformatics pipeline that ...
+**oncotrseq** classifies leukemias and detects gene fusions from Oxford Nanopore RNA sequencing (cDNA or direct RNA). It starts from FASTQ files, aligned BAM files or transcript quantification files, and makes one HTML report per sample. It can also repeat the whole analysis on the reads of the first hours of sequencing, to show how early a result is available.
 
-<!-- TODO nf-core:
-   Complete this sentence with a 2-3 sentence summary of what types of data the pipeline ingests, a brief overview of the
-   major pipeline sections and the types of output it produces. You're giving an overview to someone new
-   to nf-core here, in 15-20 seconds. For an example, see https://github.com/nf-core/rnaseq/blob/master/README.md#introduction
--->
+> [!WARNING]
+> This pipeline is for research use only. It is under development (version 1.0.0dev) and is not validated for clinical use.
 
-<!-- TODO nf-core: Include a figure that guides the user through the major workflow steps. Many nf-core
-     workflows use the "tube map" design for that. See https://nf-co.re/docs/guidelines/graphic_design/workflow_diagrams#examples for examples.   -->
-<!-- TODO nf-core: Fill in short bullet-pointed list of the default steps in the pipeline -->1. Read QC ([`FastQC`](https://www.bioinformatics.babraham.ac.uk/projects/fastqc/))2. Present QC for raw reads ([`MultiQC`](http://multiqc.info/))
+```mermaid
+flowchart LR
+    FQ[FASTQ] --> DS["Downsampling by<br/>sequencing time (optional)"]
+    DS --> MAP["Alignment<br/>minimap2"]
+    MAP --> BAM[Aligned reads]
+    UBAM["BAM<br/>--skip_mapping"] -.-> BAM
+    BAM --> QC["Alignment statistics<br/>cramino"]
+    BAM --> QUANT["Quantification<br/>oarfish"]
+    BAM --> FUS["Fusion detection<br/>FUSILLI, JAFFAL,<br/>FusionSeeker, LongGF"]
+    QUANT --> CLASS["Classification<br/>MnM, ALLcatchR,<br/>MD-ALL, SIGNATURE"]
+    UQ["Quantification files<br/>--skip_quantif"] -.-> CLASS
+    FUS --> ANNOT["Annotation and figures<br/>Mitelman, AGFusion, FIGENO"]
+    QC --> REPORT[HTML report]
+    CLASS --> REPORT
+    ANNOT --> REPORT
+```
+
+1. **Downsampling** (optional): keep the reads of the first hours of sequencing ([ontime](https://github.com/mbhall88/ontime)).
+2. **Alignment** to the genome ([minimap2](https://github.com/lh3/minimap2), [samtools](https://github.com/samtools/samtools)), with statistics ([seqkit](https://bioinf.shenwei.me/seqkit/), [cramino](https://github.com/wdecoster/cramino)).
+3. **Quantification** of the transcripts ([oarfish](https://github.com/COMBINE-lab/oarfish)), then of the genes ([tximport](https://bioconductor.org/packages/tximport)).
+4. **Classification** ([MnM](https://github.com/princessmaximacenter/MnM), [ALLcatchR](https://github.com/ThomasBeder/ALLCatchR), [MD-ALL](https://github.com/gu-lab20/MD-ALL), SIGNATURE).
+5. **Fusion detection** ([FUSILLI](https://github.com/jwanglab/fusilli), [JAFFAL](https://github.com/Oshlack/JAFFA), [FusionSeeker](https://github.com/Maggi-Chen/FusionSeeker), [LongGF](https://github.com/WGLab/LongGF)). JAFFAL aligns the reads itself, the others use the alignment above.
+6. **Fusion annotation** ([Mitelman database](https://mitelmandatabase.isb-cgc.org), [AGFusion](https://github.com/murphycj/AGFusion)) and figures ([FIGENO](https://github.com/CompEpigen/figeno)).
+7. **Report** for each sample ([Quarto](https://quarto.org)).
+
+## Installation
+
+You need [Nextflow](https://www.nextflow.io/docs/latest/install.html) (24.04.2 or later) and [Docker](https://www.docker.com/) or [Apptainer](https://apptainer.org/). The tools themselves come in containers.
+
+Most modules are git submodules, so clone the repository with them:
+
+```bash
+git clone --recurse-submodules https://github.com/msagniez/nf-core-oncotrseq.git
+```
+
+To update an existing copy:
+
+```bash
+git pull
+git submodule update --init --recursive
+```
 
 ## Usage
 
-> [!NOTE]
-> If you are new to Nextflow and nf-core, please refer to [this page](https://nf-co.re/docs/usage/installation) on how to set-up Nextflow. Make sure to [test your setup](https://nf-co.re/docs/usage/introduction#how-to-run-a-pipeline) with `-profile test` before running the workflow on actual data.
-
-<!-- TODO nf-core: Describe the minimum required steps to execute the pipeline, e.g. how to prepare samplesheets.
-     Explain what rows and columns represent. For instance (please edit as appropriate):
-
-First, prepare a samplesheet with your input data that looks as follows:
+### 1. Prepare the samplesheet
 
 `samplesheet.csv`:
 
 ```csv
-sample,fastq_1,fastq_2
-CONTROL_REP1,AEG588A1_S1_L002_R1_001.fastq.gz,AEG588A1_S1_L002_R2_001.fastq.gz
+sample,biotype,tumor_type,input,ref_genome,ref_rna,gtf
+Sample1,cdna,cascade,/data/Sample1.fastq.gz,/refs/hg38.fa,/refs/gencode.v49.transcripts.fa,/refs/gencode.v49.annotation.gtf
+Sample2,drna,all,/data/Sample2.fastq.gz,/refs/hg38.fa,/refs/gencode.v49.transcripts.fa,/refs/gencode.v49.annotation.gtf
 ```
 
-Each row represents a fastq file (single-end) or a pair of fastq files (paired end).
+| Column       | Required | Description                                                                                                                                                  |
+| ------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `sample`     | Yes      | Name of the sample, without spaces. There is one report per sample.                                                                                          |
+| `biotype`    | Yes      | `cdna` or `drna` (direct RNA).                                                                                                                               |
+| `tumor_type` | Yes      | `cascade`, `all`, `aml` or `other`: which classifiers are run, see [Classification](#classification).                                                        |
+| `input`      | Yes      | FASTQ file (`.fastq` or `.fq`, can be gzipped). With `--skip_mapping`, a BAM file or a directory of BAM files. With `--skip_quantif`, a quantification file. |
+| `ref_genome` | Yes\*    | Genome (FASTA) used for the alignment.                                                                                                                       |
+| `ref_rna`    | Yes      | Transcriptome (FASTA).                                                                                                                                       |
+| `gtf`        | Yes      | Annotation (GTF), with the same chromosome names as the genome.                                                                                              |
+| `timepoint`  | No       | Only with `--skip_quantif`: timepoint of the quantification file, such as `1h`. Several rows can then have the same sample.                                  |
+| `quantifier` | No       | Only with `--skip_quantif`: tool that made the file, `oarfish` (default), `salmon`, `sailfish`, `kallisto`, `rsem` or `stringtie`.                           |
 
--->
+\* `ref_genome` can be left empty if `--ref_dir` is given: the genome set with `--genome` (default: `GRCh38`) is then looked for in that directory. It is not needed with `--skip_quantif`.
 
-Now, you can run the pipeline using:
-
-<!-- TODO nf-core: update the following command to include all required parameters for a minimal example -->
-
-```bash
-nextflow run nf-core/oncotrseq \
-   -profile <docker/singularity/.../institute> \
-   --input samplesheet.csv \
-   --outdir <OUTDIR>
-```
+> [!IMPORTANT]
+> Use hg38 (GRCh38) to get all the results. With hs1 (CHM13), FUSILLI, AGFusion and FIGENO are not available. With hg19, JAFFAL is not available either, unless you give its reference files with `--jaffal_refs`.
 
 > [!WARNING]
-> Please provide pipeline parameters via the CLI or Nextflow `-params-file` option. Custom config files including those provided by the `-c` Nextflow option can be used to provide any configuration _**except for parameters**_; see [docs](https://nf-co.re/docs/usage/getting_started/configuration#custom-configuration-files).
+> `input` can also be a directory of FASTQ files, but only the first file of the directory is then aligned, unless `--downsamp` is used. Until this is fixed, merge the files first (`cat *.fastq.gz > Sample1.fastq.gz`) or add `--downsamp FULL`, which merges them.
 
-For more details and further functionality, please refer to the [usage documentation](https://nf-co.re/oncotrseq/usage) and the [parameter documentation](https://nf-co.re/oncotrseq/parameters).
+### 2. Run the pipeline
 
-## Pipeline output
+```bash
+nextflow run nf-core-oncotrseq/main.nf \
+    -with-docker \
+    --input samplesheet.csv \
+    --outdir results \
+    --max_cpus 16 \
+    --max_memory 32.GB \
+    --max_time 24.h
+```
 
-To see the results of an example test run with a full size dataset refer to the [results](https://nf-co.re/oncotrseq/results) tab on the nf-core website pipeline page.
-For more details about the output files and reports, please refer to the
-[output documentation](https://nf-co.re/oncotrseq/output).
+- Replace `-with-docker` with `-with-apptainer` to use Apptainer. The profiles `mpgi_local`, `narval`, `nibi` and `rorqual` (`-profile <name>`) set Apptainer and the resources of these computers, and need neither option.
+- `--max_cpus`, `--max_memory` and `--max_time` limit each task. The defaults (4 CPUs, 16 GB, 4 hours) are too low for a full genome: the alignment and JAFFAL each need about 20 GB of memory. Set them according to your computer. `--minimap2_extra_args "-K 50M"` lowers the memory of the alignment.
+- Add `-resume` to continue a run that stopped.
+
+> [!NOTE]
+> The first run downloads the reference files of JAFFAL (5 GB per genome), AGFusion (3.4 GB) and the Mitelman database. They are kept in `--reference_cache_dir` (default: the directory from which the pipeline is started). Give the same directory to every run to download them only once.
+
+### Start from a later step
+
+| Option           | `input` column                                  | Steps run                                            |
+| ---------------- | ----------------------------------------------- | ---------------------------------------------------- |
+| (none)           | FASTQ                                           | All                                                  |
+| `--skip_mapping` | Aligned BAM, or directory of BAM files to merge | All except the alignment                             |
+| `--skip_quantif` | Transcript quantification file                  | Classification and report. Fusions are not detected. |
+
+With `--skip_mapping`, `ref_genome` must be the genome to which the reads were aligned.
+
+### Results by sequencing time
+
+`--downsamp` repeats the analysis with the reads of the first hours of sequencing. `FULL` keeps all the reads:
+
+```bash
+--downsamp 1h,6h,24h,FULL
+```
+
+Only whole hours are accepted. The reads must have their start time: in the header of the FASTQ files, or in the `st` tag of the BAM files. BAM files made by this pipeline keep this tag if the FASTQ files had it. The report has one tab or section per timepoint.
+
+## Classification
+
+The `tumor_type` column of the samplesheet sets the classifiers that are run:
+
+| `tumor_type` | Classifiers                                                                                                                                                                                         |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cascade`    | MnM first, then according to the lineage it predicts: the ALL classifiers for B-ALL and T-ALL, and nothing more for the others. All the classifiers are run if the score of MnM is lower than 0.82. |
+| `all`        | MnM and all the ALL classifiers. The results of every model are reported, whatever the lineage.                                                                                                     |
+| `aml`        | MnM only, as no AML classifier is available yet.                                                                                                                                                    |
+| `other`      | MnM only.                                                                                                                                                                                           |
+
+The ALL classifiers are ALLcatchR (lineage, B-ALL, T-ALL and BCR-ABL1), MD-ALL and SIGNATURE. In `cascade` mode, the lineage given by ALLcatchR also sets which of its results are reported, and MD-ALL is not run for T-ALL.
+
+The report marks a result as `PASS` if its score is higher than or equal to the cut-off of the model:
+
+| Model                      | Cut-off |
+| -------------------------- | ------- |
+| MnM, lineage               | 0.82    |
+| MnM, subtype               | 0.72    |
+| ALLcatchR, lineage         | 0.7     |
+| ALLcatchR, B-ALL and T-ALL | 0.5     |
+| ALLcatchR, BCR-ABL1        | 0.55    |
+| MD-ALL, PhenoGraph and SVM | 0.5     |
+| SIGNATURE                  | 0.8     |
+
+> [!NOTE]
+> The SIGNATURE models are private and are not provided. SIGNATURE is only run if you have them and give their directory with `--signature_models`.
+
+## Fusion detection
+
+| Tool         | Looks for                                                                             | Skip with             |
+| ------------ | ------------------------------------------------------------------------------------- | --------------------- |
+| FUSILLI      | Known B-ALL fusions, or any pair of the genes given with `--fusilli_list`. hg38 only. |                       |
+| JAFFAL       | Any fusion, with a confidence level.                                                  | `--skip_jaffal`       |
+| FusionSeeker | Any fusion.                                                                           | `--skip_fusionseeker` |
+| LongGF       | Fusions between protein-coding, immunoglobulin and T-cell receptor genes.             | `--skip_longgf`       |
+
+- **Report:** each tool has its own tab. Only the fusions with at least 3 supporting reads are shown (`--fusion_min_reads`). The files of each tool are not filtered with this threshold.
+- **Annotation:** the fusions are looked for in the Mitelman database. For the tools that give breakpoints (all except FUSILLI), AGFusion predicts the fusion protein and FIGENO draws the reads. A predicted protein is not evidence that the protein exists.
+- **Figures:** they are made for the first 3 fusions of each tool and timepoint (`--fusion_max_figures`, 0 for none).
+- **Gene order:** FusionSeeker and LongGF don't say which gene is 5' and which is 3'. The pipeline finds the order from the supporting reads.
+
+> [!IMPORTANT]
+> JAFFAL reports whether a fusion is in COSMIC, which needs a licence for clinical reports. Use `--hide_cosmic` to leave these results out.
+
+## Main parameters
+
+| Parameter                        | Default          | Description                                                                      |
+| -------------------------------- | ---------------- | -------------------------------------------------------------------------------- |
+| `--input`                        |                  | Samplesheet (required).                                                          |
+| `--outdir`                       |                  | Directory of the results (required).                                             |
+| `--ref_dir`                      |                  | Directory in which reference files are looked for by name.                       |
+| `--genome`                       | `GRCh38`         | Genome looked for in `--ref_dir` if `ref_genome` is empty.                       |
+| `--reference_cache_dir`          | launch directory | Where the downloaded reference files are kept.                                   |
+| `--skip_mapping`                 | `false`          | Start from BAM files.                                                            |
+| `--skip_quantif`                 | `false`          | Start from quantification files.                                                 |
+| `--downsamp`                     |                  | Timepoints, such as `1h,6h,FULL`.                                                |
+| `--minimap2_extra_args`          |                  | Options added to the minimap2 command.                                           |
+| `--mdall_mode`                   | `both`           | Models of MD-ALL: `both`, `phenograph` or `svm`.                                 |
+| `--mdall_phenograph_features_ns` | `100,1000,1058`  | Numbers of genes used by the PhenoGraph models of MD-ALL.                        |
+| `--signature_models`             |                  | Directory of the SIGNATURE models.                                               |
+| `--fusion_min_reads`             | `3`              | Minimum number of supporting reads of the fusions in the report.                 |
+| `--fusion_max_figures`           | `3`              | Number of fusions with figures, for each tool and timepoint.                     |
+| `--fusilli_list`                 |                  | BED file (hg38) of the genes FUSILLI looks for: chromosome, start, end, gene.    |
+| `--jaffal_refs`                  |                  | Directory of the JAFFA reference files, instead of downloading them.             |
+| `--agfusion_refs`                |                  | Directory of the AGFusion reference files, instead of downloading them.          |
+| `--mitelman_db`                  |                  | Archive of the Mitelman database (`mitelman_db.zip`), instead of downloading it. |
+| `--skip_agfusion`                | `false`          | Do not predict the fusion proteins.                                              |
+| `--skip_figeno`                  | `false`          | Do not draw the reads of the fusions.                                            |
+| `--skip_mitelman`                | `false`          | Do not look for the fusions in the Mitelman database.                            |
+| `--hide_cosmic`                  | `false`          | Do not use nor publish the COSMIC results of JAFFAL.                             |
+
+All the parameters are in [`conf/params.config`](conf/params.config). They can also be given in a file with `-params-file`, but not in a configuration file given with `-c`.
+
+## Output
+
+```text
+<outdir>/
+├── reports/
+│   ├── <sample>_report_output/<sample>.html   Report: open this file first
+│   ├── classifiers/
+│   │   ├── summary/                           Table and plot of all the classifiers
+│   │   └── mnm/ allcatchr/ mdall/ signature/  Results of each classifier
+│   ├── fusions/
+│   │   ├── <sample>_annotated-fusions.tsv     Fusions of all the tools, with their annotation
+│   │   ├── <sample>_agfusion/                 Sequences, domains and figures of the predicted proteins
+│   │   ├── <sample>_figeno/                   Figures of the reads, in full size
+│   │   └── ...                                Results of each tool
+│   ├── cramino/                               Statistics of the alignments
+│   └── seqkit/                                Statistics of the FASTQ files
+├── alignments/                                Sorted BAM files and their index
+├── quantification/                            Transcript quantification of oarfish
+├── program_outputs/                           Other files, such as the gene quantification
+└── pipeline_info/                             Time, memory and parameters of the run
+```
+
+The report has the alignment statistics, the classification, the fusions and the versions of the tools.
+
+## Support
+
+Please open an [issue](https://github.com/msagniez/nf-core-oncotrseq/issues) for questions, problems or suggestions. To contribute, see the [contributing guidelines](.github/CONTRIBUTING.md).
+
+Most modules and their containers are in [msagniez/modules_containers](https://github.com/msagniez/modules_containers) and [chusj-pigu/wf-modules](https://github.com/chusj-pigu/wf-modules), with one branch per tool.
 
 ## Credits
 
-nf-core/oncotrseq was originally written by msagniez.
+oncotrseq was written by [msagniez](https://github.com/msagniez). It is built with the [nf-core](https://nf-co.re) template.
 
-We thank the following people for their extensive assistance in the development of this pipeline:
+## Citations and licences
 
-<!-- TODO nf-core: If applicable, make list of people who have also contributed -->
+If you use this pipeline, please cite the tools it runs: see [`CITATIONS.md`](CITATIONS.md).
 
-## Contributions and Support
+The code of the pipeline is under the [MIT licence](LICENSE). Each tool and database has its own licence. Check them before any use other than research, in particular those of MD-ALL (no licence is given by its authors) and COSMIC.
 
-If you would like to contribute to this pipeline, please see the [contributing guidelines](.github/CONTRIBUTING.md).
-
-For further information or help, don't hesitate to get in touch on the [Slack `#oncotrseq` channel](https://nfcore.slack.com/channels/oncotrseq) (you can join with [this invite](https://nf-co.re/join/slack)).
-
-## Citations
-
-<!-- TODO nf-core: Add citation for pipeline after first release. Uncomment lines below and update Zenodo doi and badge at the top of this file. -->
-<!-- If you use nf-core/oncotrseq for your analysis, please cite it using the following doi: [10.5281/zenodo.XXXXXX](https://doi.org/10.5281/zenodo.XXXXXX) -->
-
-<!-- TODO nf-core: Add bibliography of tools and data used in your pipeline -->
-
-An extensive list of references for the tools used by the pipeline can be found in the [`CITATIONS.md`](CITATIONS.md) file.
-
-You can cite the `nf-core` publication as follows:
+This pipeline uses code and infrastructure of the nf-core community, under the MIT licence:
 
 > **The nf-core framework for community-curated bioinformatics pipelines.**
 >
