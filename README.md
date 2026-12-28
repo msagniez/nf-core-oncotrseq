@@ -71,25 +71,22 @@ Sample1,cdna,cascade,/data/Sample1.fastq.gz,/refs/hg38.fa,/refs/gencode.v49.tran
 Sample2,drna,all,/data/Sample2.fastq.gz,/refs/hg38.fa,/refs/gencode.v49.transcripts.fa,/refs/gencode.v49.annotation.gtf
 ```
 
-| Column       | Required | Description                                                                                                                                                  |
-| ------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `sample`     | Yes      | Name of the sample, without spaces. There is one report per sample.                                                                                          |
-| `biotype`    | Yes      | `cdna` or `drna` (direct RNA).                                                                                                                               |
-| `tumor_type` | Yes      | `cascade`, `all`, `aml` or `other`: which classifiers are run, see [Classification](#classification).                                                        |
-| `input`      | Yes      | FASTQ file (`.fastq` or `.fq`, can be gzipped). With `--skip_mapping`, a BAM file or a directory of BAM files. With `--skip_quantif`, a quantification file. |
-| `ref_genome` | Yes\*    | Genome (FASTA) used for the alignment.                                                                                                                       |
-| `ref_rna`    | Yes      | Transcriptome (FASTA).                                                                                                                                       |
-| `gtf`        | Yes      | Annotation (GTF), with the same chromosome names as the genome.                                                                                              |
-| `timepoint`  | No       | Only with `--skip_quantif`: timepoint of the quantification file, such as `1h`. Several rows can then have the same sample.                                  |
-| `quantifier` | No       | Only with `--skip_quantif`: tool that made the file, `oarfish` (default), `salmon`, `sailfish`, `kallisto`, `rsem` or `stringtie`.                           |
+| Column       | Required | Description                                                                                                                                                                                             |
+| ------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sample`     | Yes      | Name of the sample, without spaces. There is one report per sample.                                                                                                                                     |
+| `biotype`    | Yes      | `cdna` or `drna` (direct RNA).                                                                                                                                                                          |
+| `tumor_type` | Yes      | `cascade`, `all`, `aml` or `other`: which classifiers are run, see [Classification](#classification).                                                                                                   |
+| `input`      | Yes      | FASTQ file (`.fastq` or `.fq`, can be gzipped), or directory of FASTQ files of the sample. With `--skip_mapping`, a BAM file or a directory of BAM files. With `--skip_quantif`, a quantification file. |
+| `ref_genome` | Yes\*    | Genome (FASTA) used for the alignment.                                                                                                                                                                  |
+| `ref_rna`    | Yes      | Transcriptome (FASTA).                                                                                                                                                                                  |
+| `gtf`        | Yes      | Annotation (GTF), with the same chromosome names as the genome.                                                                                                                                         |
+| `timepoint`  | No       | Only with `--skip_quantif`: timepoint of the quantification file, such as `1h`. Several rows can then have the same sample.                                                                             |
+| `quantifier` | No       | Only with `--skip_quantif`: tool that made the file, `oarfish` (default), `salmon`, `sailfish`, `kallisto`, `rsem` or `stringtie`.                                                                      |
 
 \* `ref_genome` can be left empty if `--ref_dir` is given: the genome set with `--genome` (default: `GRCh38`) is then looked for in that directory. It is not needed with `--skip_quantif`.
 
 > [!IMPORTANT]
 > Use hg38 (GRCh38) to get all the results. With hs1 (CHM13), FUSILLI, AGFusion and FIGENO are not available. With hg19, JAFFAL is not available either, unless you give its reference files with `--jaffal_refs`.
-
-> [!WARNING]
-> `input` can also be a directory of FASTQ files, but only the first file of the directory is then aligned, unless `--downsamp` is used. Until this is fixed, merge the files first (`cat *.fastq.gz > Sample1.fastq.gz`) or add `--downsamp FULL`, which merges them.
 
 ### 2. Run the pipeline
 
@@ -114,7 +111,7 @@ nextflow run nf-core-oncotrseq/main.nf \
 
 | Option           | `input` column                                  | Steps run                                            |
 | ---------------- | ----------------------------------------------- | ---------------------------------------------------- |
-| (none)           | FASTQ                                           | All                                                  |
+| (none)           | FASTQ file, or directory of FASTQ files         | All                                                  |
 | `--skip_mapping` | Aligned BAM, or directory of BAM files to merge | All except the alignment                             |
 | `--skip_quantif` | Transcript quantification file                  | Classification and report. Fusions are not detected. |
 

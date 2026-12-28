@@ -70,19 +70,10 @@ workflow MAPPING {
 
         in_ch
             .map { meta, biotype, reads ->
-                // Ensure 'reads' is a list and flatten it
-                def dir_list = reads instanceof List ? reads.flatten() : [reads]
-                def dir = file(dir_list[0])
-
-                if (dir.isDirectory()) {
-                    // Collect all FASTQ files with common extensions
-                    def files = dir.listFiles().findAll { f ->
-                        f.name ==~ /.*\.(fastq|fq)(\.gz)?$/
-                    }
-                    return tuple(meta, biotype, files)
-                } else {
-                    return tuple(meta, biotype, [dir])
-                }
+                // One or several FASTQ files: all of them are given to minimap2. A directory of
+                // the samplesheet is already replaced by the list of its files (see
+                // PIPELINE_INITIALISATION)
+                tuple(meta, biotype, reads instanceof List ? reads.flatten() : [reads])
             }
             .set { ch_reads }
 
