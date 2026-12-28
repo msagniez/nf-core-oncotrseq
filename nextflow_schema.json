@@ -237,6 +237,12 @@
             "default": 3,
             "description": "Minimum number of supporting reads of the fusions shown in the report. Applied to all fusion detection tools. The files published for each tool are not filtered."
         },
+        "fusion_max_figures": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 3,
+            "description": "Maximum number of JAFFAL fusions with figures (FIGENO and AGFusion) in the report, for each timepoint. The first ones are kept, sorted by confidence of JAFFAL, supporting reads, presence in COSMIC and number of entries in the Mitelman database. The table still has all the fusions. 0: no figure."
+        },
         "fusilli_list": {
             "type": "string",
             "format": "file-path",
@@ -257,7 +263,7 @@
         "reference_cache_dir": {
             "type": "string",
             "format": "directory-path",
-            "description": "Directory where the reference files downloaded by the pipeline are kept (jaffal_refs sub-directory, 5 GB per genome). Default: the launch directory."
+            "description": "Directory where the reference files downloaded by the pipeline are kept (jaffal_refs, 5 GB per genome; agfusion_refs, 3.4 GB; mitelman). Default: the launch directory."
         },
         "jaffal_script": {
             "type": "string",
@@ -269,6 +275,38 @@
             "type": "string",
             "description": "Container of JAFFAL: an image, or a local .sif file. Its version of JAFFA must match the reference files.",
             "default": "docker.io/davidsongroup/jaffa:2.5"
+        },
+        "skip_agfusion": {
+            "type": "boolean",
+            "description": "Do not predict the fusion proteins with AGFusion.",
+            "default": false
+        },
+        "agfusion_refs": {
+            "type": "string",
+            "format": "directory-path",
+            "exists": true,
+            "description": "Directory of the AGFusion reference files, as prepared by the pipeline (homo_sapiens_115 sub-directory). Default: downloaded once and kept in --reference_cache_dir."
+        },
+        "skip_figeno": {
+            "type": "boolean",
+            "description": "Do not draw the reads of the fusions found by JAFFAL with FIGENO.",
+            "default": false
+        },
+        "skip_mitelman": {
+            "type": "boolean",
+            "description": "Do not look for the fusions in the Mitelman database.",
+            "default": false
+        },
+        "mitelman_db": {
+            "type": "string",
+            "format": "file-path",
+            "exists": true,
+            "description": "Archive of the Mitelman database (mitelman_db.zip, https://mitelmandatabase.isb-cgc.org). Default: the current version is downloaded once and kept in --reference_cache_dir. Delete its mitelman sub-directory to update it."
+        },
+        "hide_cosmic": {
+            "type": "boolean",
+            "description": "Do not use nor publish the COSMIC results given by JAFFAL. COSMIC needs a licence for clinical reports.",
+            "default": false
         },
         "minimap2_extra_args": {
             "type": "string",

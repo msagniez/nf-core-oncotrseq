@@ -66,3 +66,15 @@
 	path = modules/local/FUSILLI
 	url = https://github.com/msagniez/modules_containers.git
 	branch = FUSILLI
+[submodule "modules/local/AGFusion"]
+	path = modules/local/AGFusion
+	url = https://github.com/msagniez/modules_containers.git
+	branch = AGFusion
+[submodule "modules/local/figeno"]
+	path = modules/local/figeno
+	url = https://github.com/chusj-pigu/wf-modules
+	branch = figeno
+[submodule "modules/local/JAFFAL"]
+	path = modules/local/JAFFAL
+	url = https://github.com/msagniez/modules_containers.git
+	branch = JAFFAL

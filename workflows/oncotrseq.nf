@@ -15,6 +15,7 @@ include { MAPPING                   } from '../subworkflows/local/mapping/mappin
 include { QUANTIFYING               } from '../subworkflows/local/quantifying/quantifying.nf'
 include { CLASSIFYING               } from '../subworkflows/local/classifying/classifying.nf'
 include { FUSION_DETECTION          } from '../subworkflows/local/fusion_detection/fusion_detection.nf'
+include { FUSION_ANNOTATION         } from '../subworkflows/local/fusion_annotation/fusion_annotation.nf'
 include { QUARTO_TEXT               } from '../modules/local/quarto/main.nf'
 include { QUARTO_SECTION            } from '../modules/local/quarto/main.nf'
 include { QUARTO_REPORT             } from '../modules/local/quarto/main.nf'
@@ -184,6 +185,13 @@ workflow ONCOTRSEQ {
                 .map { sample_id, meta, reads, ref_name -> tuple(meta + [ref_name: ref_name], reads) }
         )
 
+        // Fusions of all the tools merged and annotated, and their section of the report
+        FUSION_ANNOTATION (
+            FUSION_DETECTION.out.results,
+            MAPPING.out.sortedbam,
+            ref_classif.map { meta, ref_fa, ref_gtf, ref_fai -> tuple(meta.id.toString(), ref_gtf) }
+        )
+
         quant_ref = genome_fasta
             .map { meta, ref_name, ref_fasta, ref_fai -> tuple(meta.id, ref_fasta) }
             .join(ref_classif.map { meta, ref_fa, ref_gtf, ref_fai -> tuple(meta.id, ref_gtf) })
@@ -215,10 +223,11 @@ workflow ONCOTRSEQ {
             }
 
         ch_sections = MAPPING.out.section
-            .mix(FUSION_DETECTION.out.section)
+            .mix(FUSION_ANNOTATION.out.section)
         ch_versions = ch_versions
             .mix(MAPPING.out.versions)
             .mix(FUSION_DETECTION.out.versions)
+            .mix(FUSION_ANNOTATION.out.versions)
 
         ch_samples = samplesheet_fastq.map { row -> [id: row[0].id.toString()] }.unique()
     }

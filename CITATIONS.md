@@ -32,6 +32,28 @@
 
 > Hall, M. (2024). mbhall88/ontime: v0.3.1 (0.3.1). Zenodo. https://doi.org/10.5281/zenodo.10652351
 
+- [FUSILLI](https://github.com/jwanglab/fusilli)
+
+- [JAFFAL](https://github.com/Oshlack/JAFFA)
+
+> Davidson, N. M., Chen, Y., Sadras, T., Ryland, G. L., Blombery, P., Ekert, P. G., Göke, J., & Oshlack, A. (2022). JAFFAL: detecting fusion genes with long-read transcriptome sequencing. Genome Biology, 23, 10. https://doi.org/10.1186/s13059-021-02588-5
+
+- [AGFusion](https://github.com/murphycj/AGFusion)
+
+> Murphy, C., & Elemento, O. (2016). AGFusion: annotate and visualize gene fusions. bioRxiv, 080903. https://doi.org/10.1101/080903
+
+- [FIGENO](https://github.com/CompEpigen/figeno)
+
+> Sollier E, Heilmann J, Gerhauser C, Scherer M, Plass C, Lutsik P. (2024). Figeno: multi-region genomic figures with long-read support. Bioinformatics, 40(6), btae354. https://doi.org/10.1093/bioinformatics/btae354
+
+## Databases
+
+- [Mitelman database](https://mitelmandatabase.isb-cgc.org) (CC BY 4.0)
+
+> Mitelman Database of Chromosome Aberrations and Gene Fusions in Cancer (2026). Mitelman F, Johansson B, Mertens F and Paulsson K (Eds.), https://mitelmandatabase.isb-cgc.org
+
+- [Ensembl](https://www.ensembl.org) and [Pfam](https://www.ebi.ac.uk/interpro/entry/pfam/), used by AGFusion
+
 
 ## Software packaging/containerisation tools
 

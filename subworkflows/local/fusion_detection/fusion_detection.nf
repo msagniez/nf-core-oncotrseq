@@ -6,6 +6,7 @@
     - JAFFAL (unless --skip_jaffal): from the fastq files, or from the reads of the BAM converted
       back to fastq with --skip_mapping
     - One run per timepoint with --downsamp
+    - The report section is made by the FUSION_ANNOTATION subworkflow
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
 
@@ -20,9 +21,6 @@ include { JAFFAL_REFERENCES } from '../../../modules/local/utils/jaffal_referenc
 include { JAFFAL            } from '../../../modules/local/utils/jaffal.nf'
 include { SAMTOOLS_TOFASTQ as SAMTOOLS_TOFASTQ_JAFFAL } from '../../../modules/local/samtools/main.nf'
 include { skipMapping       } from '../../../subworkflows/local/utils_nfcore_oncotrseq_pipeline'
-include { QUARTO_TABLE      } from '../../../modules/local/quarto/main.nf'
-include { timepointRank     } from '../../../subworkflows/local/utils_nfcore_oncotrseq_pipeline'
-include { QUARTO_SECTION    } from '../../../modules/local/quarto/main.nf'
 
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -73,6 +71,9 @@ def fusionSampleLabel(meta) {
     return meta.timepoint ? "${meta.id}_${meta.timepoint}".toString() : meta.id.toString()
 }
 
+// Sample and timepoint. meta.timepoint is an empty list without --downsamp
+def fusionKey(meta) { return [meta.id.toString(), meta.timepoint ? meta.timepoint.toString() : ''] }
+
 // JAFFA 2.5 reference files, by name of genome (see GENOME_ALIAS_MAP in the initialisation of the
 // pipeline). The files of hg19 are only made for older versions of JAFFA.
 // https://github.com/Oshlack/JAFFA/wiki/Download
@@ -83,52 +84,11 @@ def jaffalReferences() {
     ]
 }
 
-// Read support threshold of the report, for all the tools: fusions with fewer supporting reads are
-// not shown, only counted. The files published for each tool are not filtered.
-def enoughReads(reads) { return reads.toString().toDouble() >= params.fusion_min_reads.toString().toInteger() }
-
-// Lines of the JAFFAL report table for one sample. results: csv of JAFFAL, null if it has failed.
-// JAFFAL reports many low confidence fusions: among those with enough reads, only those of high
-// confidence and those already known (Mitelman or COSMIC) are shown, and the others are counted.
-def jaffalColumns() { return ['Sample', 'Fusion', 'Breakpoint 1', 'Breakpoint 2', 'Supporting reads', 'Classification', 'In frame', 'Known'] }
-
-def jaffalRows(sample, genome, results) {
-    def message = { text -> [([sample, text] + ['-'] * (jaffalColumns().size() - 2)).join('\t')] }
-    if (!params.jaffal_refs && !jaffalReferences()[genome]) return message("Not analysed (no JAFFA reference files for ${genome})")
-    if (!results) return message('Not analysed (the analysis failed)')
-
-    // Columns are found by name, as they differ between versions of JAFFA
-    def fusions = results.splitCsv(header: true, quote: '"')
-    def known   = { row -> row.any { column, value -> column.startsWith('known') && value == 'Yes' } }
-    def (shown, others) = fusions.split { row -> enoughReads(row['spanning reads']) && (row.classification == 'HighConfidence' || known(row)) }
-
-    def rows = shown.toSorted { a, b -> b['spanning reads'].toInteger() <=> a['spanning reads'].toInteger() }.collect { row ->
-        [
-            sample, row['fusion genes'].replaceAll(/:+/, '::'),
-            "${row.chrom1}:${row.base1}", "${row.chrom2}:${row.base2}",
-            row['spanning reads'], row.classification, row.inframe, known(row) ? 'Yes' : 'No'
-        ].join('\t')
-    }
-    if (!fusions) return message('No fusion detected')
-    return rows + (others ? message("${others.size()} fusion(s) not shown (fewer than ${params.fusion_min_reads} reads or lower confidence)") : [])
-}
-
-// Lines of the FUSILLI report table for one sample. fusions: output of FUSILLI, null if it has not run
-def fusionRows(sample, status, fusions) {
-    if (status == 'not_grch38') return ["${sample}\tNot analysed (reads not aligned to GRCh38)\t-"]
-    if (!status || !fusions)    return ["${sample}\tNot analysed (the analysis failed)\t-"]
-
-    def (shown, others) = fusions.readLines()
-        .findAll { line -> line.trim() }
-        .collect { line -> line.split('\t') as List }     // sample, gene 1, gene 2, reads
-        .split { fusion -> enoughReads(fusion[3]) }
-
-    def rows = shown.collect { _name, gene1, gene2, reads -> "${sample}\t${gene1}::${gene2}\t${reads.toDouble().toLong()}" }
-    if (others) rows << "${sample}\t${others.size()} fusion(s) not shown (fewer than ${params.fusion_min_reads} reads)\t-"
-    if (rows) return rows
-    return status == 'no_split_reads'
-        ? ["${sample}\tNo fusion can be detected (no supplementary alignment in the BAM)\t-"]
-        : ["${sample}\tNo fusion detected\t-"]
+// Results of JAFFAL without its COSMIC columns, for --hide_cosmic
+def withoutCosmic(results) {
+    def lines = results.readLines().collect { line -> line.split(',', -1) as List }
+    def kept  = lines[0].findIndexValues { column -> !column.toLowerCase().contains('cosmic') }*.toInteger()
+    return lines.collect { fields -> fields[kept].join(',') }.join('\n') + '\n'
 }
 
 /*
@@ -180,7 +140,6 @@ workflow FUSION_DETECTION {
     // JAFFAL. Reference files: --jaffal_refs, or those of the genome of the sample, downloaded once
     ch_jaffal_fusions  = Channel.empty()
     ch_jaffal_versions = Channel.empty()
-    ch_jaffal_table    = Channel.empty()
     if (!params.skip_jaffal) {
         ch_fastq = ch_reads
         if (skipMapping()) {
@@ -229,71 +188,40 @@ workflow FUSION_DETECTION {
         ch_jaffal_fusions  = JAFFAL.out.fusions
         ch_jaffal_versions = ch_jaffal_versions.mix(JAFFAL.out.versions.first())
 
-        ch_jaffal_table = ch_reads
-            .map { meta, reads -> tuple(meta, true) }
-            .join(ch_jaffal_fusions, remainder: true)
-            .map { meta, _reads, results ->
-                tuple(meta.id.toString(), [timepointRank(meta.timepoint), jaffalRows(fusionSampleLabel(meta), meta.ref_name, results)])
+        // JAFFAL.csv is not published with --hide_cosmic (see conf/modules.config): this one is
+        if (params.hide_cosmic) {
+            ch_jaffal_fusions.collectFile(storeDir: "${params.outdir}/reports/fusions") { meta, results ->
+                [results.name, withoutCosmic(results)]
             }
-            .groupTuple()
-            .collectFile { sample, timepoints ->
-                def rows = timepoints.toSorted { a, b -> a[0] <=> b[0] }.collectMany { it[1] }
-                [ "${sample}_jaffal-fusions.tsv", ([jaffalColumns().join('\t')] + rows).join('\n') + '\n' ]
-            }
+        }
     }
 
-    // -------------------------------------------------------------------------
-    // Report: one table per sample and tool. Every timepoint has at least one line, so that one that was
-    // not analysed can't be mistaken for one without fusion.
-    // -------------------------------------------------------------------------
-    def report_section = 'Fusion_detection'
-
-    ch_fusion_table = ch_bam
-        .map { meta, bam -> tuple(meta, true) }
-        .join(ch_status, remainder: true)
-        .join(FUSILLI_PREDICT.out.fusilli_fusion_list, remainder: true)
-        .map { meta, _bam, status, fusions ->
-            tuple(meta.id.toString(), [timepointRank(meta.timepoint), fusionRows(fusionSampleLabel(meta), status, fusions)])
+    // Results of all the tools for every sample and timepoint, with the reason when there is none
+    ch_results = ch_reads
+        .map { meta, reads -> tuple(fusionKey(meta), meta) }
+        .join(ch_status.map { meta, status -> tuple(fusionKey(meta), status) }, remainder: true)
+        .join(FUSILLI_PREDICT.out.fusilli_fusion_list.map { meta, fusions -> tuple(fusionKey(meta), fusions) }, remainder: true)
+        .join(ch_jaffal_fusions.map { meta, fusions -> tuple(fusionKey(meta), fusions) }, remainder: true)
+        .map { _key, meta, status, fusilli, jaffal ->
+            def fusilli_note = status == 'not_grch38' ? 'Not analysed (reads not aligned to GRCh38)'
+                : !status || !fusilli                 ? 'Not analysed (the analysis failed)'
+                : status == 'no_split_reads'          ? 'Not possible (no supplementary alignment in the BAM)'
+                : null
+            def jaffal_note = params.skip_jaffal ? 'Not analysed (--skip_jaffal)'
+                : !params.jaffal_refs && !jaffalReferences()[meta.ref_name] ? "Not analysed (no JAFFA reference files for ${meta.ref_name})".toString()
+                : !jaffal ? 'Not analysed (the analysis failed)'
+                : null
+            tuple(meta, fusilli, fusilli_note, jaffal, jaffal_note)
         }
-        .groupTuple()
-        .collectFile { sample, timepoints ->
-            def rows = timepoints.toSorted { a, b -> a[0] <=> b[0] }.collectMany { it[1] }
-            [ "${sample}_fusions.tsv", (['Sample\tFusion\tSupporting reads'] + rows).join('\n') + '\n' ]
-        }
-
-    def section_text = (gene_list
-        ? "FUSILLI looks for fusions between any two genes of ${gene_list.name}."
-        : "FUSILLI looks for its known B-ALL fusions.") +
-        (params.skip_jaffal ? " JAFFAL was not run (--skip_jaffal)." : " JAFFAL looks for fusions between any genes.") +
-        " Only fusions supported by at least ${params.fusion_min_reads} read(s) are shown."
-
-    QUARTO_TABLE(
-        ch_fusion_table.map { table ->
-            tuple([id: table.name.replace('_fusions.tsv', ''), part: 1], table, "Fusions found by FUSILLI (genes in alphabetical order)", true, report_section, 'table-fusilli')
-        }.mix(ch_jaffal_table.map { table ->
-            tuple([id: table.name.replace('_jaffal-fusions.tsv', ''), part: 2], table, "Fusions found by JAFFAL, high confidence or already known (Mitelman or COSMIC)", true, report_section, 'table-jaffal')
-        })
-    )
-
-    QUARTO_SECTION(
-        QUARTO_TABLE.out.quarto_table
-            .map { meta, section, inputs -> tuple([id: meta.id], [meta.part, inputs]) }
-            .groupTuple()
-            .map { meta, tables ->
-                tuple(meta, report_section, tables.toSorted { a, b -> a[0] <=> b[0] }.collect { it[1] }, section_text)
-            }
-    )
 
     ch_versions = SAMTOOLS_BAMTOPAF.out.versions.first()
         .mix(FUSILLI_PREDICT.out.versions.first())
         .mix(ch_jaffal_versions)
-        .mix(QUARTO_TABLE.out.versions.first())
-        .mix(QUARTO_SECTION.out.versions.first())
 
     emit:
     fusions        = FUSILLI_PREDICT.out.fusilli_fusion_list  // [ meta, txt ] per sample, empty file if no fusion
     jaffal         = ch_jaffal_fusions                        // [ meta, csv ] per sample, empty with --skip_jaffal
-    section        = QUARTO_SECTION.out.quarto_section        // One Quarto section per sample, with all its timepoints
+    results        = ch_results                               // [ meta, fusilli, fusilli_note, jaffal, jaffal_note ] per sample and timepoint
     versions       = ch_versions                              // All tool versions
 }
 /*

@@ -16,3 +16,5 @@ test_*
 *.pod5
 *.bam
 jaffal_refs/
+agfusion_refs/
+mitelman/
