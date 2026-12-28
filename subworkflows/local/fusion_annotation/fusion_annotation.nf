@@ -2,13 +2,13 @@
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     nf-core/oncotrseq: Fusion annotation Subworkflow
     - AGFusion (unless --skip_agfusion): effect on the protein, domains and figures of the fusions
-      reported from JAFFAL, the only tool that gives breakpoints (hg38 only)
+      reported from JAFFAL, FusionSeeker and LongGF, the tools that give breakpoints (hg38 only)
     - Mitelman database (unless --skip_mitelman): known fusions, by pair of genes
-    - FIGENO (unless --skip_figeno): coverage and split reads of each fusion reported from JAFFAL
-      (hg38 only)
+    - FIGENO (unless --skip_figeno): coverage and split reads of each fusion reported from JAFFAL,
+      FusionSeeker and LongGF (hg38 only)
     - Makes the Fusion_detection section of the report: one tab per tool, with the timepoints of the
       sample one below the other
-    - Publishes a table with the fusions of both tools and all their annotations
+    - Publishes a table with the fusions of all the tools and all their annotations
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
 
@@ -59,7 +59,17 @@ def mitelmanUrl() { return 'https://storage.googleapis.com/mitelman-data-files/p
 // filtered
 def enoughReads(reads) { return reads >= params.fusion_min_reads.toString().toInteger() }
 
-// Number of fusions of JAFFAL with figures in the report, for each timepoint. 0: no figure
+// Tools that give breakpoints. id: name of their results in the timepoints. tab: position in the report
+def allBreakpointTools() {
+    return [
+        [id: 'jaffal',       name: 'JAFFAL',       tab: 1],
+        [id: 'fusionseeker', name: 'FusionSeeker', tab: 2],
+        [id: 'longgf',       name: 'LongGF',       tab: 3]
+    ]
+}
+def breakpointTools() { return allBreakpointTools().findAll { tool -> !params["skip_${tool.id}"] } }
+
+// Number of fusions with figures in the report, for each of these tools and timepoint. 0: no figure
 def maxFigures() { return params.fusion_max_figures.toString().toInteger() }
 
 // Immunoglobulin and T-cell receptor genes (IGHM, IGHV3-23, TRAC...) are named after their locus in
@@ -101,6 +111,7 @@ def jaffalFusions(results) {
             key  : [geneName(gene1), geneName(gene2)].sort().join('::'),
             chrom1: row.chrom1, base1: row.base1, chrom2: row.chrom2, base2: row.base2,
             strand1: row.strand1, strand2: row.strand2,
+            junction1: row.base1, junction2: row.base2,   // breakpoints given to AGFusion
             id   : [gene1, row.base1, gene2, row.base2].join('|'),
             reads: reads, classification: row.classification, inframe: row.inframe, cosmic: row['known cosmic'] ?: '-',
             tier : row['cosmic tier'] ?: '-',   // of each gene in the Cancer Gene Census, e.g. Tier1::Tier1
@@ -109,49 +120,82 @@ def jaffalFusions(results) {
     }
 }
 
-// For the published table. Fusions of a timepoint, all tools together: list of [name, oriented, fusilli (reads), jaffal (fusions)].
-// A fusion is shown if at least one tool has enough support, with the reads of both tools. JAFFAL
-// tells A::B from B::A, not FUSILLI: its reads are then given for both
+// Fusions of FusionSeeker or LongGF, one per pair of breakpoints, from the 'oriented' output of the module: 5'
+// gene first if oriented. The junctions are the breakpoints, moved to the nearest exon boundary
+def orientedFusions(results) {
+    return results.splitCsv(header: true, sep: '\t').collect { row ->
+        def reads    = row.reads.toInteger()
+        def names    = [geneName(row.gene1), geneName(row.gene2)]
+        def oriented = row.oriented == 'yes'
+        [
+            gene1: row.gene1, gene2: row.gene2, genes: "${row.gene1}::${row.gene2}".toString(), oriented: oriented,
+            name : (oriented ? names : names.sort(false)).join('::'),
+            key  : names.sort(false).join('::'),
+            chrom1: row.chrom1, base1: row.base1, chrom2: row.chrom2, base2: row.base2,
+            strand1: row.strand1, strand2: row.strand2, junction1: row.junction1, junction2: row.junction2,
+            id   : [row.gene1, row.junction1, row.gene2, row.junction2].join('|'),
+            reads: reads, exon_boundaries: row.exon_boundaries == 'yes' ? 'Yes' : 'No', shown: enoughReads(reads)
+        ]
+    }
+}
+
+// For the published table. Fusions of a timepoint, all tools together: list of
+// [name, oriented, fusilli (reads), jaffal, fusionseeker, longgf (fusions)].
+// A fusion is shown if at least one tool has enough support, with the reads of all the tools. The other
+// tools tell A::B from B::A, not FUSILLI: its reads are then given for both
 def mergedFusions(timepoint) {
     def fusilli = timepoint.fusilli
     def jaffal  = timepoint.jaffal
-    def keys = (jaffal.findAll { it.shown }*.key + fusilli.findAll { enoughReads(it.reads) }*.key).unique()
+    def shown_by = allBreakpointTools().collectEntries { tool -> [(tool.id): timepoint[tool.id].findAll { it.shown }] }
+    def keys = (shown_by.values().flatten()*.key + fusilli.findAll { enoughReads(it.reads) }*.key).unique()
     return keys.collectMany { key ->
         def reads  = fusilli.findAll { it.key == key }*.reads.sum()
-        def shown  = jaffal.findAll { it.key == key && it.shown }
-        // Found by FUSILLI: the best supported fusion of JAFFAL is given even if it is not reported alone
-        def others = shown ? [] : jaffal.findAll { it.key == key }.toSorted { a, b -> b.reads <=> a.reads }.take(1)
-        def groups = (shown ?: others).groupBy { it.name }
+        def calls  = shown_by.collectEntries { id, fusions -> [(id): fusions.findAll { it.key == key }] }
+        // Found by another tool: the best supported fusion of JAFFAL is given even if it is not reported alone
+        calls.jaffal = calls.jaffal ?: jaffal.findAll { it.key == key }.toSorted { a, b -> b.reads <=> a.reads }.take(1)
+        def all    = calls.values().flatten()
+        // The fusions whose genes could not be ordered go with the others of the same genes
+        def order  = all.find { it.oriented }?.name
+        def groups = all.groupBy { it.oriented || !order ? it.name : order }
         groups
-            ? groups.collect { name, fusions -> [name: name, oriented: true, fusilli: reads, jaffal: fusions] }
-            : [[name: key, oriented: false, fusilli: reads, jaffal: []]]
+            ? groups.collect { name, fusions ->
+                [name: name, oriented: order != null, fusilli: reads] + calls.collectEntries { id, found -> [(id): found.intersect(fusions)] }
+            }
+            : [[name: key, oriented: false, fusilli: reads] + calls]
     }.toSorted { a, b -> support(b) <=> support(a) ?: a.name <=> b.name }
 }
-def support(fusion) { return [fusion.fusilli ?: 0, fusion.jaffal*.reads.sum() ?: 0].max() }
+def support(fusion) {
+    return ([fusion.fusilli ?: 0] + allBreakpointTools().collect { tool -> fusion[tool.id]*.reads.sum() ?: 0 }).max()
+}
 
-// Breakpoints reported for a sample, over all its timepoints, best supported first
+// Breakpoints reported for a sample, over all its timepoints and tools, best supported first
 def reportedBreakpoints(timepoints) {
     return timepoints
-        .collectMany { timepoint -> timepoint.jaffal.findAll { it.shown }.collect { it + [timepoint: timepoint.timepoint] } }
+        .collectMany { timepoint -> breakpointTools().collectMany { tool -> timepoint[tool.id].findAll { it.shown } } }
         .groupBy { it.id }
-        .collect { id, fusions -> fusions[0] + [support: fusions*.reads.max(), by_timepoint: fusions.collect { [it.timepoint, it.reads] }] }
+        .collect { id, fusions -> fusions[0] + [support: fusions*.reads.max()] }
         .toSorted { a, b -> b.support <=> a.support ?: a.id <=> b.id }
 }
 
-// Confidence of JAFFAL, best first. Any other class comes last
+// Confidence of JAFFAL, best first. Any other class comes last, as the tools that have none
 def confidenceRank(classification) {
     def rank = ['HighConfidence', 'MediumConfidence', 'LowConfidence', 'PotentialTransSplicing'].indexOf(classification)
     return rank < 0 ? 99 : rank
 }
 
-// Fusions reported from JAFFAL for a timepoint, one per pair of genes, in the order of the report:
+// Name of the figures of a tool. A fusion can be found by several of them
+def figureLabel(sample, timepoint, tool) {
+    return fusionSampleLabel(sample, timepoint.timepoint) + (tool.id == 'jaffal' ? '' : "_${tool.name}")
+}
+
+// Fusions reported from a tool for a timepoint, one per pair of genes, in the order of the report:
 // confidence, supporting reads, known in COSMIC (not used with --hide_cosmic), entries in Mitelman.
 // With several pairs of breakpoints: best confidence and total of the reads.
 // figure: name of the figure made by FIGENO, as set by jaffal2fusions.py
-def reportedFusions(sample, timepoint, mitelman) {
-    def label = fusionSampleLabel(sample, timepoint.timepoint)
+def reportedFusions(sample, timepoint, mitelman, tool) {
+    def label = figureLabel(sample, timepoint, tool)
     def order = { a, b -> a.rank <=> b.rank ?: b.reads <=> a.reads ?: b.cosmic <=> a.cosmic ?: b.entries <=> a.entries ?: a.id <=> b.id }
-    return timepoint.jaffal.findAll { it.shown }.groupBy { it.genes }
+    return timepoint[tool.id].findAll { it.shown }.groupBy { it.genes }
         .collect { genes, fusions ->
             [
                 id: genes, genes: genes, reads: fusions*.reads.sum(),
@@ -172,7 +216,7 @@ def figenoAvailable(genome) { return genome == 'hg38' }
 def figenoCsv(fusions) {
     def columns = ['fusion genes', 'chrom1', 'base1', 'strand1', 'chrom2', 'base2', 'strand2', 'spanning reads', 'inframe', 'classification']
     return ([columns] + fusions.collect { fusion ->
-        ["${fusion.gene1}::${fusion.gene2}", fusion.chrom1, fusion.base1, fusion.strand1, fusion.chrom2, fusion.base2, fusion.strand2, fusion.reads, fusion.inframe, fusion.classification]
+        ["${fusion.gene1}::${fusion.gene2}", fusion.chrom1, fusion.base1, fusion.strand1, fusion.chrom2, fusion.base2, fusion.strand2, fusion.reads, fusion.inframe ?: '.', fusion.classification ?: '.']
     })*.join(',').join('\n') + '\n'
 }
 
@@ -180,11 +224,11 @@ def figenoCsv(fusions) {
 def agfusionInput(genome, timepoints) {
     if (!agfusionReferences()[genome]) return []
     return reportedBreakpoints(timepoints)
-        .findAll { fusion -> !isReceptor(fusion.gene1) && !isReceptor(fusion.gene2) }
+        .findAll { fusion -> fusion.oriented && !isReceptor(fusion.gene1) && !isReceptor(fusion.gene2) }
         .withIndex()
         .collect { fusion, i ->
             def id = "${i + 1}_${fusion.gene1}-${fusion.gene2}".replaceAll(/[^\w.-]/, '-')
-            [id, fusion.gene1, fusion.base1, fusion.gene2, fusion.base2].join('\t')
+            [id, fusion.gene1, fusion.junction1, fusion.gene2, fusion.junction2].join('\t')
         }
 }
 
@@ -198,6 +242,7 @@ def agfusionResults(summary) {
 // Effect of a fusion on the protein, or the reason why it is not known
 def fusionEffect(fusion, genome, annotations) {
     if (isReceptor(fusion.gene1) || isReceptor(fusion.gene2)) return 'Not applicable (immunoglobulin or T-cell receptor gene)'
+    if (!fusion.oriented) return 'Not applicable (the genes are not joined in the same direction)'
     if (!agfusionReferences()[genome]) return "Not available for ${genome}".toString()
     def result = annotations?.get(fusion.id)
     if (!result)     return 'Not analysed (the analysis failed)'
@@ -258,32 +303,34 @@ def fusilliTable(timepoint, mitelman) {
 }
 
 // One line per pair of breakpoints, in the order of the figures
-def jaffalTable(sample, timepoint, genome, annotations, mitelman) {
-    def columns = ['Fusion', 'Breakpoint 1', 'Breakpoint 2', 'Supporting reads', 'Confidence', 'In frame']
+def breakpointTable(tool, sample, timepoint, genome, annotations, mitelman) {
+    def jaffal  = tool.id == 'jaffal'
+    def columns = ['Fusion', 'Breakpoint 1', 'Breakpoint 2', 'Supporting reads'] + (jaffal ? ['Confidence', 'In frame'] : ['At exon boundaries'])
     if (!params.skip_mitelman) columns += ['Mitelman']
-    if (!params.hide_cosmic)   columns += ['COSMIC', 'COSMIC tier']
+    if (jaffal && !params.hide_cosmic) columns += ['COSMIC', 'COSMIC tier']
     if (!params.skip_agfusion) columns += ['Predicted effect (AGFusion)', 'Protein length (AGFusion)', 'Pfam domains (AGFusion)']
-    def hidden = timepoint.jaffal.findAll { !it.shown }
-    def rows = reportedFusions(sample, timepoint, mitelman).collectMany { it.breakpoints }.collect { fusion ->
+    def hidden = timepoint[tool.id].findAll { !it.shown }
+    def rows = reportedFusions(sample, timepoint, mitelman, tool).collectMany { it.breakpoints }.collect { fusion ->
         def result = annotations?.get(fusion.id)
         def length = result?.protein_length
         [
             'Fusion': fusion.genes, 'Breakpoint 1': "${fusion.chrom1}:${fusion.base1}", 'Breakpoint 2': "${fusion.chrom2}:${fusion.base2}",
             'Supporting reads': fusion.reads, 'Confidence': fusion.classification, 'In frame': fusion.inframe,
+            'At exon boundaries': fusion.exon_boundaries,
             'Mitelman': mitelmanCell(fusion, mitelman), 'COSMIC': fusion.cosmic, 'COSMIC tier': fusion.tier,
             'Predicted effect (AGFusion)': params.skip_agfusion ? null : fusionEffect(fusion, genome, annotations),
             'Protein length (AGFusion)'  : length && length != 'NA' ? "${length} aa" : null,
             'Pfam domains (AGFusion)'    : result?.domains
         ]
     }
-    return reportTable(columns, rows, timepoint.jaffal_note, hidden.size(), "fewer than ${params.fusion_min_reads} reads or lower confidence")
+    return reportTable(columns, rows, timepoint["${tool.id}_note"], hidden.size(), "fewer than ${params.fusion_min_reads} reads${jaffal ? ' or lower confidence' : ''}")
 }
 
 // Figures of the fusions of a timepoint: for each one, its reads (FIGENO) then its predicted protein
 // (AGFusion, for each pair of breakpoints), or why there is no figure. figures: files by name.
 // Returns [text, files], null if there is nothing to show
-def figureFragment(sample, timepoint, annotations, mitelman, figures) {
-    def reported = reportedFusions(sample, timepoint, mitelman)
+def figureFragment(tool, sample, timepoint, annotations, mitelman, figures) {
+    def reported = reportedFusions(sample, timepoint, mitelman, tool)
     def fusions  = reported.take(maxFigures())
     def others   = reported.drop(maxFigures())
     if (!fusions || (params.skip_figeno && params.skip_agfusion)) return null
@@ -294,14 +341,14 @@ def figureFragment(sample, timepoint, annotations, mitelman, figures) {
             def reads = figures[fusion.figure]
             if (reads) files << reads
             blocks << (reads
-                ? "![Reads aligned to both genes of ${fusion.genes}, with ${fusion.reads} supporting reads counted by JAFFAL. From top to bottom: breakpoints found by JAFFAL, coverage, split reads and genes (FIGENO)](${reads.name})"
+                ? "![Reads aligned to both genes of ${fusion.genes}, with ${fusion.reads} supporting reads counted by ${tool.name}. From top to bottom: breakpoints found by ${tool.name}, coverage, split reads and genes (FIGENO)](${reads.name})"
                 : '*The reads of this fusion could not be drawn by FIGENO.*')
         }
         if (!params.skip_agfusion) {
             fusion.breakpoints.each { pair ->
                 def row     = annotations?.get(pair.id)
                 def protein = row ? figures["${sample}_${row.id}".toString()] : null
-                def where   = "${pair.chrom1}:${pair.base1} and ${pair.chrom2}:${pair.base2}"
+                def where   = "${pair.chrom1}:${pair.junction1} and ${pair.chrom2}:${pair.junction2}"
                 if (protein) files << protein
                 blocks << (protein
                     ? "![Fusion protein predicted by AGFusion for the breakpoints ${where}: exons (${pair.gene1} in black, ${pair.gene2} in red) and Pfam domains. Transcripts ${row.transcript5} and ${row.transcript3}, ${row.effect}](${protein.name})"
@@ -315,28 +362,37 @@ def figureFragment(sample, timepoint, annotations, mitelman, figures) {
 }
 
 // Published file: everything that is known on each fusion reported, one line per timepoint and pair of
-// breakpoints
+// breakpoints (for FusionSeeker and LongGF, moved to the nearest exon boundary)
 def annotatedFusions(sample, genome, timepoints, annotations, mitelman) {
     def columns = ['sample', 'timepoint', 'fusion', 'fusilli_reads', 'gene1', 'breakpoint1', 'gene2', 'breakpoint2', 'jaffal_reads', 'jaffal_confidence', 'jaffal_inframe']
+    if (!params.skip_fusionseeker) columns += ['fusionseeker_reads', 'fusionseeker_exon_boundaries']
+    if (!params.skip_longgf) columns += ['longgf_reads', 'longgf_exon_boundaries']
     if (!params.hide_cosmic)   columns += ['jaffal_known_cosmic', 'jaffal_cosmic_tier']
     if (!params.skip_agfusion) columns += ['agfusion_effect', 'agfusion_transcript1', 'agfusion_transcript2', 'agfusion_protein_length', 'agfusion_pfam_domains']
     if (!params.skip_mitelman) columns += ['mitelman_fusion', 'mitelman_entries', 'mitelman_diseases', 'mitelman_pubmed', 'mitelman_date']
     def rows = timepoints.collectMany { timepoint ->
         mergedFusions(timepoint).collectMany { fusion ->
             def entry = mitelmanEntries(fusion, mitelman)[0]
-            (fusion.jaffal ?: [null]).collect { jaffal ->
-                def result = jaffal ? annotations?.get(jaffal.id) : null
+            def calls = allBreakpointTools().collectMany { tool -> fusion[tool.id] }*.id.unique()
+            (calls ?: [null]).collect { id ->
+                def jaffal = fusion.jaffal.find { it.id == id }
+                def seeker = fusion.fusionseeker.find { it.id == id }
+                def longgf = fusion.longgf.find { it.id == id }
+                def call   = jaffal ?: seeker ?: longgf
+                def result = annotations?.get(id)
                 def cells  = [
                     sample: sample, timepoint: timepoint.timepoint, fusion: fusion.name, fusilli_reads: fusion.fusilli,
                     mitelman_fusion: entry?.name, mitelman_entries: entry?.entries, mitelman_diseases: entry?.diseases,
                     mitelman_pubmed: entry?.pubmed, mitelman_date: mitelman.date
                 ]
-                if (jaffal) cells += [
-                    gene1: jaffal.gene1, breakpoint1: "${jaffal.chrom1}:${jaffal.base1}",
-                    gene2: jaffal.gene2, breakpoint2: "${jaffal.chrom2}:${jaffal.base2}",
-                    jaffal_reads: jaffal.reads, jaffal_confidence: jaffal.classification, jaffal_inframe: jaffal.inframe,
-                    jaffal_known_cosmic: jaffal.cosmic, jaffal_cosmic_tier: jaffal.tier,
-                    agfusion_effect: jaffal.shown ? fusionEffect(jaffal, genome, annotations) : null,
+                if (call) cells += [
+                    gene1: call.gene1, breakpoint1: "${call.chrom1}:${call.junction1}",
+                    gene2: call.gene2, breakpoint2: "${call.chrom2}:${call.junction2}",
+                    jaffal_reads: jaffal?.reads, jaffal_confidence: jaffal?.classification, jaffal_inframe: jaffal?.inframe,
+                    jaffal_known_cosmic: jaffal?.cosmic, jaffal_cosmic_tier: jaffal?.tier,
+                    fusionseeker_reads: seeker?.reads, fusionseeker_exon_boundaries: seeker?.exon_boundaries,
+                    longgf_reads: longgf?.reads, longgf_exon_boundaries: longgf?.exon_boundaries,
+                    agfusion_effect: jaffal?.shown || seeker || longgf ? fusionEffect(call, genome, annotations) : null,
                     agfusion_transcript1: result?.transcript5, agfusion_transcript2: result?.transcript3,
                     agfusion_protein_length: result?.protein_length, agfusion_pfam_domains: result?.domains
                 ]
@@ -355,8 +411,9 @@ def annotatedFusions(sample, genome, timepoints, annotations, mitelman) {
 
 workflow FUSION_ANNOTATION {
     take:
-    ch_results   // [ meta (id, timepoint, ref_name), fusilli, fusilli_note, jaffal, jaffal_note ] for every sample
-                 // and timepoint. fusilli, jaffal: files of the tools, null if there is none.
+    ch_results   // [ meta (id, timepoint, ref_name), fusilli, fusilli_note, jaffal, jaffal_note, fusionseeker,
+                 // fusionseeker_note, longgf, longgf_note ] for every sample and timepoint. fusilli, jaffal,
+                 // fusionseeker, longgf: files of the tools, null if there is none.
                  // *_note: why there is no result, null if the tool has run
     ch_bam       // [ meta (id, timepoint), bam, bai ] sorted and indexed alignments
     ch_gtf       // [ sample, gtf ] annotation of the samplesheet, only used to know where the genes are
@@ -366,11 +423,13 @@ workflow FUSION_ANNOTATION {
 
     // One item per sample, with its timepoints in order
     ch_samples = ch_results
-        .map { meta, fusilli, fusilli_note, jaffal, jaffal_note ->
+        .map { meta, fusilli, fusilli_note, jaffal, jaffal_note, fusionseeker, fusionseeker_note, longgf, longgf_note ->
             tuple(meta.id.toString(), meta.ref_name, [
                 timepoint: meta.timepoint ? meta.timepoint.toString() : null,   // empty list without --downsamp
                 fusilli  : fusilli ? fusilliFusions(fusilli) : [], fusilli_note: fusilli_note,
-                jaffal   : jaffal  ? jaffalFusions(jaffal)   : [], jaffal_note : jaffal_note
+                jaffal   : jaffal  ? jaffalFusions(jaffal)   : [], jaffal_note : jaffal_note,
+                fusionseeker: fusionseeker ? orientedFusions(fusionseeker) : [], fusionseeker_note: fusionseeker_note,
+                longgf   : longgf  ? orientedFusions(longgf) : [], longgf_note : longgf_note
             ])
         }
         .groupTuple(by: [0, 1])
@@ -383,7 +442,7 @@ workflow FUSION_ANNOTATION {
     // -------------------------------------------------------------------------
     ch_agfusion_summary = Channel.empty()
     ch_agfusion_figures = Channel.empty()
-    if (!params.skip_agfusion && !params.skip_jaffal) {
+    if (!params.skip_agfusion && breakpointTools()) {
         ch_samples
             .map { sample, genome, timepoints -> genome }
             .unique()
@@ -455,30 +514,30 @@ workflow FUSION_ANNOTATION {
     // the report (--fusion_max_figures) are drawn
     // -------------------------------------------------------------------------
     ch_read_figures = Channel.empty()
-    if (!params.skip_figeno && !params.skip_jaffal && maxFigures() > 0) {
+    if (!params.skip_figeno && breakpointTools() && maxFigures() > 0) {
         ch_samples
             .map { sample, genome, timepoints -> genome }
             .unique()
             .filter { genome -> !figenoAvailable(genome) }
             .subscribe { genome -> log.warn "FIGENO skipped for the samples aligned to ${genome}: only available for hg38." }
 
-        // By name of timepoint: <sample>[_<timepoint>]
+        // By name of timepoint and tool: <sample>[_<timepoint>][_FusionSeeker or _LongGF]
         ch_figeno_in = ch_samples
             .combine(ch_mitelman)
             .flatMap { sample, genome, timepoints, mitelman ->
-                timepoints
-                    .findAll { timepoint -> figenoAvailable(genome) && timepoint.jaffal.any { it.shown } }
-                    .collect { timepoint -> tuple(fusionSampleLabel(sample, timepoint.timepoint), sample, figenoCsv(reportedFusions(sample, timepoint, mitelman).take(maxFigures()).collectMany { it.breakpoints })) }
+                [timepoints, breakpointTools()].combinations()
+                    .findAll { timepoint, tool -> figenoAvailable(genome) && timepoint[tool.id].any { it.shown } }
+                    .collect { timepoint, tool -> tuple(figureLabel(sample, timepoint, tool), [sample: sample, bam: fusionSampleLabel(sample, timepoint.timepoint)], figenoCsv(reportedFusions(sample, timepoint, mitelman, tool).take(maxFigures()).collectMany { it.breakpoints })) }
             }
 
         JAFFAL_FIGENO_INPUTS(
             ch_figeno_in
-                .collectFile { label, sample, csv -> ["${label}.csv", csv] }
+                .collectFile { label, origin, csv -> ["${label}.csv", csv] }
                 .map { csv -> tuple(csv.baseName, csv) }
-                .join(ch_figeno_in.map { label, sample, csv -> tuple(label, sample) })
-                .map { label, csv, sample -> tuple(sample, label, csv) }
+                .join(ch_figeno_in.map { label, origin, csv -> tuple(label, origin) })
+                .map { label, csv, origin -> tuple(origin.sample, origin + [id: label], csv) }
                 .combine(ch_gtf, by: 0)
-                .map { sample, label, csv, gtf -> tuple([id: label, sample: sample], csv, gtf) }
+                .map { _sample, meta, csv, gtf -> tuple(meta, csv, gtf) }
         )
 
         // One file per fusion. FIGENO_SV_FIGURE needs 'fusions' in its name
@@ -494,6 +553,7 @@ workflow FUSION_ANNOTATION {
                 .join(ch_regions.map { name, meta, line -> tuple(name, meta) })
                 .map { name, regions, meta -> tuple(meta.id, meta, regions) }
                 .combine(JAFFAL_FIGENO_INPUTS.out.vcf.map { meta, vcf -> tuple(meta.id, vcf) }, by: 0)
+                .map { _label, meta, regions, vcf -> tuple(meta.bam, meta, regions, vcf) }
                 .combine(ch_bam.map { meta, bam, bai -> tuple(fusionSampleLabel(meta.id.toString(), meta.timepoint), bam, bai) }, by: 0)
                 .map { label, meta, regions, vcf, bam, bai -> tuple(meta, bam, bai, vcf, regions) }
         )
@@ -517,9 +577,9 @@ workflow FUSION_ANNOTATION {
 
     // -------------------------------------------------------------------------
     // Report: one section per sample, from ordered fragments:
-    //   open tabset | FUSILLI tab: timepoint title, table | ... | JAFFAL tab: timepoint title, table,
-    //   figures | ... | close tabset
-    // Their position is in meta: tab (0 FUSILLI, 1 JAFFAL, 2 close), rank (timepoint) and part (1 text,
+    //   open tabset | FUSILLI tab: timepoint title, table | ... | JAFFAL, FusionSeeker and LongGF tabs: timepoint
+    //   title, table, figures | ... | close tabset
+    // Their position is in meta: tab (0 FUSILLI, 1 to 3 as in allBreakpointTools, 9 close), rank (timepoint) and part (1 text,
     // 2 table, 3 figures). The Quarto module is used as it is
     // -------------------------------------------------------------------------
     def report_section = 'Fusion_detection'
@@ -527,25 +587,40 @@ workflow FUSION_ANNOTATION {
     def fusilli_text = (params.fusilli_list
         ? "FUSILLI looks for fusions between any two genes of ${file(params.fusilli_list).name}."
         : "FUSILLI looks for its known B-ALL fusions.") + " It does not tell the order of the genes, which are in alphabetical order."
-    def jaffal_text = params.skip_jaffal
-        ? "JAFFAL was not run (skip_jaffal parameter)."
-        : "JAFFAL looks for fusions between any genes, given in the order 5' then 3'. Only those of high confidence or already known are shown." +
-            (params.skip_agfusion ? '' : ' AGFusion predicts the fusion protein from the canonical transcript of each gene (Ensembl): a prediction does not show that the protein exists.') +
-            " Fusions are sorted by confidence, supporting reads${params.hide_cosmic ? '' : ', presence in COSMIC'}${params.skip_mitelman ? '' : ', number of entries in Mitelman'}." +
+    // Sorting and annotation, the same for all these tools but COSMIC, which is only given by JAFFAL
+    def sorted_by = { tool ->
+        def criteria = (tool.id == 'jaffal' ? ['confidence'] : []) + ['supporting reads'] +
+            (tool.id == 'jaffal' && !params.hide_cosmic ? ['presence in COSMIC'] : []) + (params.skip_mitelman ? [] : ['number of entries in Mitelman'])
+        (params.skip_agfusion ? '' : ' AGFusion predicts the fusion protein from the canonical transcript of each gene (Ensembl): a prediction does not show that the protein exists.') +
+            " Fusions are sorted by ${criteria.join(', ')}." +
             (maxFigures() > 0 ? '' : ' Figures were turned off (fusion_max_figures parameter).')
+    }
+    def oriented_text = " The order 5' then 3' of the genes was found from the supporting reads." +
+        (params.skip_agfusion ? '' : ' The breakpoints were moved to the nearest exon boundary, if within 20 bases, for AGFusion.')
+    def tool_texts = [
+        jaffal      : "JAFFAL looks for fusions between any genes, given in the order 5' then 3'. Only those of high confidence or already known are shown.",
+        fusionseeker: "FusionSeeker looks for fusions between any genes, and gives no confidence." + oriented_text,
+        longgf      : "LongGF looks for fusions between protein-coding, immunoglobulin and T-cell receptor genes, and gives no confidence." + oriented_text
+    ]
+    // The tabs of the tools that were not run are kept, to say so
+    def tabs = allBreakpointTools().collect { tool ->
+        def skipped = params["skip_${tool.id}"]
+        tool + [skipped: skipped, text: skipped ? "${tool.name} was not run (skip_${tool.id} parameter)." : tool_texts[tool.id] + sorted_by(tool)]
+    }
 
     ch_texts = ch_samples
         .flatMap { sample, genome, timepoints ->
             def titles = timepoints.withIndex().collectMany { timepoint, i ->
                 def label = fusionSampleLabel(sample, timepoint.timepoint)
                 def title = timepoint.timepoint ? "\n### ${timepoint.timepoint} {.unnumbered .unlisted}\n" : ''
-                def no_figures = figenoAvailable(genome) || params.skip_jaffal ? '' : " Figures and predicted proteins are not available for ${genome}."
+                def no_figures = figenoAvailable(genome) ? '' : " Figures and predicted proteins are not available for ${genome}."
                 [
-                    [tab: 0, label: label, rank: timepointRank(timepoint.timepoint), text: (i == 0 ? "::: {.panel-tabset}\n\n## FUSILLI\n\n${fusilli_text}\n" : '') + title],
-                    [tab: 1, label: label, rank: timepointRank(timepoint.timepoint), text: (i == 0 ? "\n## JAFFAL\n\n${jaffal_text}${no_figures}\n" : '') + (params.skip_jaffal ? '' : title)]
-                ]
+                    [tab: 0, label: label, rank: timepointRank(timepoint.timepoint), text: (i == 0 ? "::: {.panel-tabset}\n\n## FUSILLI\n\n${fusilli_text}\n" : '') + title]
+                ] + tabs.collect { tool ->
+                    [tab: tool.tab, label: label, rank: timepointRank(timepoint.timepoint), text: (i == 0 ? "\n## ${tool.name}\n\n${tool.text}${tool.skipped ? '' : no_figures}\n" : '') + (tool.skipped ? '' : title)]
+                }
             }
-            (titles.findAll { it.text } + [[tab: 2, label: sample, rank: 0, text: "\n:::\n"]]).collect { fragment ->
+            (titles.findAll { it.text } + [[tab: 9, label: sample, rank: 0, text: "\n:::\n"]]).collect { fragment ->
                 tuple([id: sample, tab: fragment.tab, rank: fragment.rank, label: fragment.label, part: 1], fragment.text.toString(), report_section, "${fragment.label}-tab${fragment.tab}-text".toString())
             }
         }
@@ -558,8 +633,9 @@ workflow FUSION_ANNOTATION {
             timepoints.collectMany { timepoint ->
                 def meta = [id: sample, rank: timepointRank(timepoint.timepoint), label: fusionSampleLabel(sample, timepoint.timepoint), part: 2]
                 def tables = [tuple("${meta.label}@fusilli.tsv".toString(), meta + [tab: 0], fusilliTable(timepoint, mitelman))]
-                if (!params.skip_jaffal) tables << tuple("${meta.label}@jaffal.tsv".toString(), meta + [tab: 1], jaffalTable(sample, timepoint, genome, annotations, mitelman))
-                tables
+                tables + breakpointTools().collect { tool ->
+                    tuple("${meta.label}@${tool.id}.tsv".toString(), meta + [tab: tool.tab], breakpointTable(tool, sample, timepoint, genome, annotations, mitelman))
+                }
             }
         }
 
@@ -569,7 +645,7 @@ workflow FUSION_ANNOTATION {
             .map { table -> tuple(table.name, table) }
             .join(ch_table_files.map { name, meta, table -> tuple(name, meta) })
             .map { name, table, meta ->
-                def tool = meta.tab == 0 ? 'FUSILLI' : 'JAFFAL'
+                def tool = meta.tab == 0 ? 'FUSILLI' : allBreakpointTools().find { it.tab == meta.tab }.name
                 tuple(meta, table, "Fusions of ${meta.label} found by ${tool}, supported by at least ${params.fusion_min_reads} read(s)".toString(), true, report_section, "${meta.label}-tab${meta.tab}-table".toString())
             }
     )
@@ -585,11 +661,11 @@ workflow FUSION_ANNOTATION {
             .join(ch_figures, remainder: true)
             .filter { sample, genome, timepoints, annotations, mitelman, figures -> figenoAvailable(genome) }
             .flatMap { sample, genome, timepoints, annotations, mitelman, figures ->
-                timepoints.collect { timepoint ->
+                [timepoints, breakpointTools()].combinations().collect { timepoint, tool ->
                     def label    = fusionSampleLabel(sample, timepoint.timepoint)
-                    def fragment = figureFragment(sample, timepoint, annotations, mitelman, figures ?: [:])
+                    def fragment = figureFragment(tool, sample, timepoint, annotations, mitelman, figures ?: [:])
                     fragment
-                        ? tuple([id: sample, tab: 1, rank: timepointRank(timepoint.timepoint), label: label, part: 3], fragment[1], fragment[0], "${label}-${report_section}-figures".toString())
+                        ? tuple([id: sample, tab: tool.tab, rank: timepointRank(timepoint.timepoint), label: label, part: 3], fragment[1], fragment[0], "${label}-${report_section}-tab${tool.tab}-figures".toString())
                         : null
                 }.findAll { it }
             }

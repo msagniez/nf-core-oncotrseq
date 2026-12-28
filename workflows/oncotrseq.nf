@@ -182,7 +182,11 @@ workflow ONCOTRSEQ {
             ch_mapping_input
                 .map { meta, biotype, reads -> tuple(meta.id, meta, reads) }
                 .combine(genome_fasta.map { meta, ref_name, ref_fasta, ref_fai -> tuple(meta.id, ref_name) }, by: 0)
-                .map { sample_id, meta, reads, ref_name -> tuple(meta + [ref_name: ref_name], reads) }
+                .map { sample_id, meta, reads, ref_name -> tuple(meta + [ref_name: ref_name], reads) },
+            MAPPING.out.sortedbam,
+            genome_fasta
+                .map { meta, ref_name, ref_fasta, ref_fai -> tuple(meta.id.toString(), ref_fasta) }
+                .join(ref_classif.map { meta, ref_fa, ref_gtf, ref_fai -> tuple(meta.id.toString(), ref_gtf) })
         )
 
         // Fusions of all the tools merged and annotated, and their section of the report

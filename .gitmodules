@@ -78,3 +78,11 @@
 	path = modules/local/JAFFAL
 	url = https://github.com/msagniez/modules_containers.git
 	branch = JAFFAL
+[submodule "modules/local/FusionSeeker"]
+	path = modules/local/FusionSeeker
+	url = https://github.com/msagniez/modules_containers.git
+	branch = FusionSeeker
+[submodule "modules/local/LongGF"]
+	path = modules/local/LongGF
+	url = https://github.com/msagniez/modules_containers.git
+	branch = LongGF

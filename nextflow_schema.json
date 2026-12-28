@@ -241,7 +241,7 @@
             "type": "integer",
             "minimum": 0,
             "default": 3,
-            "description": "Maximum number of JAFFAL fusions with figures (FIGENO and AGFusion) in the report, for each timepoint. The first ones are kept, sorted by confidence of JAFFAL, supporting reads, presence in COSMIC and number of entries in the Mitelman database. The table still has all the fusions. 0: no figure."
+            "description": "Maximum number of fusions with figures (FIGENO and AGFusion) in the report, for each timepoint of JAFFAL, FusionSeeker and LongGF. The first ones are kept, sorted by confidence (JAFFAL), supporting reads, presence in COSMIC (JAFFAL) and number of entries in the Mitelman database. The table still has all the fusions. 0: no figure."
         },
         "fusilli_list": {
             "type": "string",
@@ -275,6 +275,16 @@
             "type": "string",
             "description": "Container of JAFFAL: an image, or a local .sif file. Its version of JAFFA must match the reference files.",
             "default": "docker.io/davidsongroup/jaffa:2.5"
+        },
+        "skip_fusionseeker": {
+            "type": "boolean",
+            "description": "Do not run FusionSeeker.",
+            "default": false
+        },
+        "skip_longgf": {
+            "type": "boolean",
+            "description": "Do not run LongGF.",
+            "default": false
         },
         "skip_agfusion": {
             "type": "boolean",

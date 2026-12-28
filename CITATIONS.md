@@ -38,6 +38,14 @@
 
 > Davidson, N. M., Chen, Y., Sadras, T., Ryland, G. L., Blombery, P., Ekert, P. G., Göke, J., & Oshlack, A. (2022). JAFFAL: detecting fusion genes with long-read transcriptome sequencing. Genome Biology, 23, 10. https://doi.org/10.1186/s13059-021-02588-5
 
+- [FusionSeeker](https://github.com/Maggi-Chen/FusionSeeker)
+
+> Chen, Y., Wang, Y., Chen, W., Tan, Z., Song, Y., Human Genome Structural Variation Consortium, Chen, H., & Chong, Z. (2023). Gene Fusion Detection and Characterization in Long-Read Cancer Transcriptome Sequencing Data with FusionSeeker. Cancer Research, 83(1), 28–33. https://doi.org/10.1158/0008-5472.CAN-22-1628
+
+- [LongGF](https://github.com/WGLab/LongGF)
+
+> Liu, Q., Hu, Y., Stucky, A., Fang, L., Zhong, J. F., & Wang, K. (2020). LongGF: computational algorithm and software tool for fast and accurate detection of gene fusions by long-read transcriptome sequencing. BMC Genomics, 21, 793. https://doi.org/10.1186/s12864-020-07207-4
+
 - [AGFusion](https://github.com/murphycj/AGFusion)
 
 > Murphy, C., & Elemento, O. (2016). AGFusion: annotate and visualize gene fusions. bioRxiv, 080903. https://doi.org/10.1101/080903
