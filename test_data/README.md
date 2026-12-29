@@ -13,7 +13,7 @@ nextflow run . -profile test_data
 
 The results are in `test_results/` (`--outdir` to change it). The profile uses Apptainer, `--downsamp 1h,FULL`, and up to 22 GB of memory for the alignment to the genome.
 
-The location of all the reference files is printed at the end of the run, including those that the pipeline downloads to `--reference_cache_dir` (default: the directory from which it is started). If you already have the CTAT genome library (28 GB) elsewhere, add `--ctat_genome_lib <directory>`: it would otherwise be downloaded again.
+The location of all the reference files is printed at the end of the run, including those that the pipeline downloads to `--reference_cache_dir` (default: [`assets/`](../assets) of the pipeline). If you already have the CTAT genome library (28 GB) elsewhere, add `--ctat_genome_lib <directory>`: it would otherwise be downloaded again.
 
 ## Samples
 

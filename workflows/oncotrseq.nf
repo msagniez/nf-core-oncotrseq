@@ -340,6 +340,9 @@ workflow ONCOTRSEQ {
 
     ch_report = QUARTO_REPORT.out.report
 
+    // Only the html file, which holds the figures: <outdir>/reports/<sample>.html
+    ch_report.collectFile(storeDir: "${params.outdir}/reports") { meta, dir -> ["${meta.id}.html", dir.resolve("${meta.id}.html")] }
+
 
     emit:
     multiqc_report = Channel.empty()

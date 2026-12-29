@@ -263,7 +263,7 @@
         "reference_cache_dir": {
             "type": "string",
             "format": "directory-path",
-            "description": "Directory where the reference files downloaded by the pipeline are kept (jaffal_refs, 5 GB per genome; ctat_genome_lib, 28 GB; agfusion_refs, 3.4 GB; mitelman). Default: the launch directory."
+            "description": "Directory where the reference files downloaded by the pipeline are kept (jaffal_refs, 5 GB per genome; ctat_genome_lib, 28 GB; agfusion_refs, 3.4 GB; mitelman). Default: the assets directory of the pipeline."
         },
         "print_references": {
             "type": "boolean",

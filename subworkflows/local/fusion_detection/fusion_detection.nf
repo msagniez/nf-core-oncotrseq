@@ -250,7 +250,7 @@ workflow FUSION_DETECTION {
 
         // JAFFAL.csv is not published with --hide_cosmic (see conf/modules.config): this one is
         if (params.hide_cosmic) {
-            ch_jaffal_fusions.collectFile(storeDir: "${params.outdir}/reports/fusions") { meta, results ->
+            ch_jaffal_fusions.collectFile(storeDir: "${params.outdir}/reports/fusion_detection/jaffal") { meta, results ->
                 [results.name, withoutCosmic(results)]
             }
         }

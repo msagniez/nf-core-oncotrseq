@@ -105,7 +105,7 @@ nextflow run nf-core-oncotrseq/main.nf \
 - Add `-resume` to continue a run that stopped.
 
 > [!NOTE]
-> The first run downloads the reference files of CTAT-LR-fusion (7.7 GB to download, 28 GB on the disk), JAFFAL (5 GB per genome), AGFusion (3.4 GB) and the Mitelman database. The one of CTAT-LR-fusion is the longest: use `--ctat_genome_lib` if you already have it, or `--skip_ctat_lr_fusion`. They are kept in `--reference_cache_dir` (default: the directory from which the pipeline is started). Give the same directory to every run to download them only once.
+> The first run downloads the reference files of CTAT-LR-fusion (7.7 GB to download, 28 GB on the disk), JAFFAL (5 GB per genome), AGFusion (3.4 GB) and the Mitelman database. The one of CTAT-LR-fusion is the longest: use `--ctat_genome_lib` if you already have it, or `--skip_ctat_lr_fusion`. They are kept in `--reference_cache_dir` (default: the `assets/` directory of the pipeline), so they are only downloaded once. Choose another directory if you can't write in the one of the pipeline.
 
 ### Test the pipeline
 
@@ -186,32 +186,32 @@ The report marks a result as `PASS` if its score is higher than or equal to the 
 
 ## Main parameters
 
-| Parameter                        | Default          | Description                                                                      |
-| -------------------------------- | ---------------- | -------------------------------------------------------------------------------- |
-| `--input`                        |                  | Samplesheet (required).                                                          |
-| `--outdir`                       |                  | Directory of the results (required).                                             |
-| `--ref_dir`                      |                  | Directory in which reference files are looked for by name.                       |
-| `--genome`                       | `GRCh38`         | Genome looked for in `--ref_dir` if `ref_genome` is empty.                       |
-| `--reference_cache_dir`          | launch directory | Where the downloaded reference files are kept.                                   |
-| `--print_references`             | `false`          | Print the location of all the reference files at the end of the run.             |
-| `--skip_mapping`                 | `false`          | Start from BAM files.                                                            |
-| `--skip_quantif`                 | `false`          | Start from quantification files.                                                 |
-| `--downsamp`                     |                  | Timepoints, such as `1h,6h,FULL`.                                                |
-| `--minimap2_extra_args`          |                  | Options added to the minimap2 command.                                           |
-| `--mdall_mode`                   | `both`           | Models of MD-ALL: `both`, `phenograph` or `svm`.                                 |
-| `--mdall_phenograph_features_ns` | `100,1000,1058`  | Numbers of genes used by the PhenoGraph models of MD-ALL.                        |
-| `--signature_models`             |                  | Directory of the SIGNATURE models.                                               |
-| `--fusion_min_reads`             | `3`              | Minimum number of supporting reads of the fusions in the report.                 |
-| `--fusion_max_figures`           | `3`              | Number of fusions with figures, for each tool and timepoint.                     |
-| `--fusilli_list`                 |                  | BED file (hg38) of the genes FUSILLI looks for: chromosome, start, end, gene.    |
-| `--jaffal_refs`                  |                  | Directory of the JAFFA reference files, instead of downloading them.             |
-| `--ctat_genome_lib`              |                  | Directory of a CTAT genome library, instead of downloading it.                   |
-| `--agfusion_refs`                |                  | Directory of the AGFusion reference files, instead of downloading them.          |
-| `--mitelman_db`                  |                  | Archive of the Mitelman database (`mitelman_db.zip`), instead of downloading it. |
-| `--skip_agfusion`                | `false`          | Do not predict the fusion proteins.                                              |
-| `--skip_figeno`                  | `false`          | Do not draw the reads of the fusions.                                            |
-| `--skip_mitelman`                | `false`          | Do not look for the fusions in the Mitelman database.                            |
-| `--hide_cosmic`                  | `false`          | Do not use nor publish the COSMIC results of JAFFAL.                             |
+| Parameter                        | Default         | Description                                                                      |
+| -------------------------------- | --------------- | -------------------------------------------------------------------------------- |
+| `--input`                        |                 | Samplesheet (required).                                                          |
+| `--outdir`                       |                 | Directory of the results (required).                                             |
+| `--ref_dir`                      |                 | Directory in which reference files are looked for by name.                       |
+| `--genome`                       | `GRCh38`        | Genome looked for in `--ref_dir` if `ref_genome` is empty.                       |
+| `--reference_cache_dir`          | `assets/`       | Where the downloaded reference files are kept.                                   |
+| `--print_references`             | `false`         | Print the location of all the reference files at the end of the run.             |
+| `--skip_mapping`                 | `false`         | Start from BAM files.                                                            |
+| `--skip_quantif`                 | `false`         | Start from quantification files.                                                 |
+| `--downsamp`                     |                 | Timepoints, such as `1h,6h,FULL`.                                                |
+| `--minimap2_extra_args`          |                 | Options added to the minimap2 command.                                           |
+| `--mdall_mode`                   | `both`          | Models of MD-ALL: `both`, `phenograph` or `svm`.                                 |
+| `--mdall_phenograph_features_ns` | `100,1000,1058` | Numbers of genes used by the PhenoGraph models of MD-ALL.                        |
+| `--signature_models`             |                 | Directory of the SIGNATURE models.                                               |
+| `--fusion_min_reads`             | `3`             | Minimum number of supporting reads of the fusions in the report.                 |
+| `--fusion_max_figures`           | `3`             | Number of fusions with figures, for each tool and timepoint.                     |
+| `--fusilli_list`                 |                 | BED file (hg38) of the genes FUSILLI looks for: chromosome, start, end, gene.    |
+| `--jaffal_refs`                  |                 | Directory of the JAFFA reference files, instead of downloading them.             |
+| `--ctat_genome_lib`              |                 | Directory of a CTAT genome library, instead of downloading it.                   |
+| `--agfusion_refs`                |                 | Directory of the AGFusion reference files, instead of downloading them.          |
+| `--mitelman_db`                  |                 | Archive of the Mitelman database (`mitelman_db.zip`), instead of downloading it. |
+| `--skip_agfusion`                | `false`         | Do not predict the fusion proteins.                                              |
+| `--skip_figeno`                  | `false`         | Do not draw the reads of the fusions.                                            |
+| `--skip_mitelman`                | `false`         | Do not look for the fusions in the Mitelman database.                            |
+| `--hide_cosmic`                  | `false`         | Do not use nor publish the COSMIC results of JAFFAL.                             |
 
 All the parameters are in [`conf/params.config`](conf/params.config). They can also be given in a file with `-params-file`, but not in a configuration file given with `-c`.
 
@@ -220,15 +220,16 @@ All the parameters are in [`conf/params.config`](conf/params.config). They can a
 ```text
 <outdir>/
 ├── reports/
-│   ├── <sample>_report_output/<sample>.html   Report: open this file first
+│   ├── <sample>.html                          Report: open this file first
 │   ├── classifiers/
 │   │   ├── summary/                           Table and plot of all the classifiers
 │   │   └── mnm/ allcatchr/ mdall/ signature/  Results of each classifier
-│   ├── fusions/
+│   ├── fusion_detection/
 │   │   ├── <sample>_annotated-fusions.tsv     Fusions of all the tools, with their annotation
-│   │   ├── <sample>_agfusion/                 Sequences, domains and figures of the predicted proteins
-│   │   ├── <sample>_figeno/                   Figures of the reads, in full size
-│   │   └── ...                                Results of each tool
+│   │   ├── agfusion/                          Sequences, domains and figures of the predicted proteins, for all the tools
+│   │   └── fusilli/ jaffal/ fusionseeker/ longgf/ ctat_lr_fusion/
+│   │       ├── <sample>_figeno/               Figures of the reads, in full size (not for FUSILLI)
+│   │       └── ...                            Results of the tool, with an html page of the reads for CTAT-LR-fusion
 │   ├── cramino/                               Statistics of the alignments
 │   └── seqkit/                                Statistics of the FASTQ files
 ├── alignments/                                Sorted BAM files and their index

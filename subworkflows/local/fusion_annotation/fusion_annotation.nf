@@ -555,7 +555,7 @@ workflow FUSION_ANNOTATION {
             .flatMap { sample, genome, timepoints, mitelman ->
                 [timepoints, breakpointTools()].combinations()
                     .findAll { timepoint, tool -> timepoint[tool.id].any { it.shown && drawable(it, genome) } }
-                    .collect { timepoint, tool -> tuple(figureLabel(sample, timepoint, tool), [sample: sample, bam: fusionSampleLabel(sample, timepoint.timepoint)], figenoCsv(reportedFusions(sample, timepoint, mitelman, tool).take(maxFigures()).collectMany { it.breakpoints })) }
+                    .collect { timepoint, tool -> tuple(figureLabel(sample, timepoint, tool), [sample: sample, tool: tool.id, bam: fusionSampleLabel(sample, timepoint.timepoint)], figenoCsv(reportedFusions(sample, timepoint, mitelman, tool).take(maxFigures()).collectMany { it.breakpoints })) }
             }
 
         JAFFAL_FIGENO_INPUTS(
@@ -597,9 +597,9 @@ workflow FUSION_ANNOTATION {
         .combine(ch_mitelman)
         .map { sample, genome, timepoints, summary, mitelman -> tuple(sample, genome, timepoints, agfusionResults(summary), mitelman) }
 
-    // Table with all the annotations, e.g. Samp1_annotated-fusions.tsv
+    // Table with all the annotations, for all the tools together, e.g. Samp1_annotated-fusions.tsv
     ch_annotated
-        .collectFile(storeDir: "${params.outdir}/reports/fusions") { sample, genome, timepoints, annotations, mitelman ->
+        .collectFile(storeDir: "${params.outdir}/reports/fusion_detection") { sample, genome, timepoints, annotations, mitelman ->
             ["${sample}_annotated-fusions.tsv", annotatedFusions(sample, timepoints, annotations, mitelman)]
         }
 
