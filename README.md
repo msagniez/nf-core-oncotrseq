@@ -25,7 +25,7 @@ flowchart LR
     UBAM["BAM<br/>--skip_mapping"] -.-> BAM
     BAM --> QC["Alignment statistics<br/>cramino"]
     BAM --> QUANT["Quantification<br/>oarfish"]
-    BAM --> FUS["Fusion detection<br/>FUSILLI, JAFFAL,<br/>FusionSeeker, LongGF"]
+    BAM --> FUS["Fusion detection<br/>FUSILLI, JAFFAL,<br/>FusionSeeker, LongGF,<br/>CTAT-LR-fusion"]
     QUANT --> CLASS["Classification<br/>MnM, ALLcatchR,<br/>MD-ALL, SIGNATURE"]
     UQ["Quantification files<br/>--skip_quantif"] -.-> CLASS
     FUS --> ANNOT["Annotation and figures<br/>Mitelman, AGFusion, FIGENO"]
@@ -38,7 +38,7 @@ flowchart LR
 2. **Alignment** to the genome ([minimap2](https://github.com/lh3/minimap2), [samtools](https://github.com/samtools/samtools)), with statistics ([seqkit](https://bioinf.shenwei.me/seqkit/), [cramino](https://github.com/wdecoster/cramino)).
 3. **Quantification** of the transcripts ([oarfish](https://github.com/COMBINE-lab/oarfish)), then of the genes ([tximport](https://bioconductor.org/packages/tximport)).
 4. **Classification** ([MnM](https://github.com/princessmaximacenter/MnM), [ALLcatchR](https://github.com/ThomasBeder/ALLCatchR), [MD-ALL](https://github.com/gu-lab20/MD-ALL), SIGNATURE).
-5. **Fusion detection** ([FUSILLI](https://github.com/jwanglab/fusilli), [JAFFAL](https://github.com/Oshlack/JAFFA), [FusionSeeker](https://github.com/Maggi-Chen/FusionSeeker), [LongGF](https://github.com/WGLab/LongGF)). JAFFAL aligns the reads itself, the others use the alignment above.
+5. **Fusion detection** ([FUSILLI](https://github.com/jwanglab/fusilli), [JAFFAL](https://github.com/Oshlack/JAFFA), [FusionSeeker](https://github.com/Maggi-Chen/FusionSeeker), [LongGF](https://github.com/WGLab/LongGF), [CTAT-LR-fusion](https://github.com/TrinityCTAT/CTAT-LR-fusion)). JAFFAL aligns the reads itself, the others use the alignment above.
 6. **Fusion annotation** ([Mitelman database](https://mitelmandatabase.isb-cgc.org), [AGFusion](https://github.com/murphycj/AGFusion)) and figures ([FIGENO](https://github.com/CompEpigen/figeno)).
 7. **Report** for each sample ([Quarto](https://quarto.org)).
 
@@ -86,7 +86,7 @@ Sample2,drna,all,/data/Sample2.fastq.gz,/refs/hg38.fa,/refs/gencode.v49.transcri
 \* `ref_genome` can be left empty if `--ref_dir` is given: the genome set with `--genome` (default: `GRCh38`) is then looked for in that directory. It is not needed with `--skip_quantif`.
 
 > [!IMPORTANT]
-> Use hg38 (GRCh38) to get all the results. With hs1 (CHM13), FUSILLI, AGFusion and FIGENO are not available. With hg19, JAFFAL is not available either, unless you give its reference files with `--jaffal_refs`.
+> Use hg38 (GRCh38) to get all the results. With hs1 (CHM13), FUSILLI, AGFusion and FIGENO are not available. With hg19, JAFFAL is not available either, unless you give its reference files with `--jaffal_refs`. With both, CTAT-LR-fusion aligns the reads again to hg38: its breakpoints are then on hg38.
 
 ### 2. Run the pipeline
 
@@ -105,7 +105,17 @@ nextflow run nf-core-oncotrseq/main.nf \
 - Add `-resume` to continue a run that stopped.
 
 > [!NOTE]
-> The first run downloads the reference files of JAFFAL (5 GB per genome), AGFusion (3.4 GB) and the Mitelman database. They are kept in `--reference_cache_dir` (default: the directory from which the pipeline is started). Give the same directory to every run to download them only once.
+> The first run downloads the reference files of CTAT-LR-fusion (7.7 GB to download, 28 GB on the disk), JAFFAL (5 GB per genome), AGFusion (3.4 GB) and the Mitelman database. The one of CTAT-LR-fusion is the longest: use `--ctat_genome_lib` if you already have it, or `--skip_ctat_lr_fusion`. They are kept in `--reference_cache_dir` (default: the directory from which the pipeline is started). Give the same directory to every run to download them only once.
+
+### Test the pipeline
+
+[`test_data/`](test_data) has small synthetic FASTQ files that go through all the steps. Set the paths of your reference files in [`test_data/samplesheet.csv`](test_data/samplesheet.csv), then run from the directory of the pipeline:
+
+```bash
+nextflow run . -profile test_data --print_references
+```
+
+See [`test_data/README.md`](test_data/README.md) for the expected results. The optional --print_references prints the path location to mandatory downloaded references ; you can then input these directories for subsequent runs using the --reference_cache_dir option.
 
 ### Start from a later step
 
@@ -157,17 +167,19 @@ The report marks a result as `PASS` if its score is higher than or equal to the 
 
 ## Fusion detection
 
-| Tool         | Looks for                                                                             | Skip with             |
-| ------------ | ------------------------------------------------------------------------------------- | --------------------- |
-| FUSILLI      | Known B-ALL fusions, or any pair of the genes given with `--fusilli_list`. hg38 only. |                       |
-| JAFFAL       | Any fusion, with a confidence level.                                                  | `--skip_jaffal`       |
-| FusionSeeker | Any fusion.                                                                           | `--skip_fusionseeker` |
-| LongGF       | Fusions between protein-coding, immunoglobulin and T-cell receptor genes.             | `--skip_longgf`       |
+| Tool           | Looks for                                                                                                          | Skip with               |
+| -------------- | ------------------------------------------------------------------------------------------------------------------ | ----------------------- |
+| FUSILLI        | Known B-ALL fusions, or any pair of the genes given with `--fusilli_list`. hg38 only.                              |                         |
+| JAFFAL         | Any fusion, with a confidence level.                                                                               | `--skip_jaffal`         |
+| FusionSeeker   | Any fusion.                                                                                                        | `--skip_fusionseeker`   |
+| LongGF         | Fusions between protein-coding, immunoglobulin and T-cell receptor genes.                                          | `--skip_longgf`         |
+| CTAT-LR-fusion | Any fusion. Only gives those that pass its filters, such as the known artefacts and the fusions of normal tissues. | `--skip_ctat_lr_fusion` |
 
 - **Report:** each tool has its own tab. Only the fusions with at least 3 supporting reads are shown (`--fusion_min_reads`). The files of each tool are not filtered with this threshold.
 - **Annotation:** the fusions are looked for in the Mitelman database. For the tools that give breakpoints (all except FUSILLI), AGFusion predicts the fusion protein and FIGENO draws the reads. A predicted protein is not evidence that the protein exists.
 - **Figures:** they are made for the first 3 fusions of each tool and timepoint (`--fusion_max_figures`, 0 for none).
 - **Gene order:** FusionSeeker and LongGF don't say which gene is 5' and which is 3'. The pipeline finds the order from the supporting reads.
+- **CTAT-LR-fusion:** it uses the alignments of the workflow, or the BAM files given with `--skip_mapping`, if they were made with the genome of its library (chromosomes with the same names and lengths) and have supplementary alignments. Otherwise, it aligns the reads again from the FASTQ files. The report says which of the two was done.
 
 > [!IMPORTANT]
 > JAFFAL reports whether a fusion is in COSMIC, which needs a licence for clinical reports. Use `--hide_cosmic` to leave these results out.
@@ -181,6 +193,7 @@ The report marks a result as `PASS` if its score is higher than or equal to the 
 | `--ref_dir`                      |                  | Directory in which reference files are looked for by name.                       |
 | `--genome`                       | `GRCh38`         | Genome looked for in `--ref_dir` if `ref_genome` is empty.                       |
 | `--reference_cache_dir`          | launch directory | Where the downloaded reference files are kept.                                   |
+| `--print_references`             | `false`          | Print the location of all the reference files at the end of the run.             |
 | `--skip_mapping`                 | `false`          | Start from BAM files.                                                            |
 | `--skip_quantif`                 | `false`          | Start from quantification files.                                                 |
 | `--downsamp`                     |                  | Timepoints, such as `1h,6h,FULL`.                                                |
@@ -192,6 +205,7 @@ The report marks a result as `PASS` if its score is higher than or equal to the 
 | `--fusion_max_figures`           | `3`              | Number of fusions with figures, for each tool and timepoint.                     |
 | `--fusilli_list`                 |                  | BED file (hg38) of the genes FUSILLI looks for: chromosome, start, end, gene.    |
 | `--jaffal_refs`                  |                  | Directory of the JAFFA reference files, instead of downloading them.             |
+| `--ctat_genome_lib`              |                  | Directory of a CTAT genome library, instead of downloading it.                   |
 | `--agfusion_refs`                |                  | Directory of the AGFusion reference files, instead of downloading them.          |
 | `--mitelman_db`                  |                  | Archive of the Mitelman database (`mitelman_db.zip`), instead of downloading it. |
 | `--skip_agfusion`                | `false`          | Do not predict the fusion proteins.                                              |

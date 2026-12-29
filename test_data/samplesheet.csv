@@ -1,0 +1,3 @@
+sample,biotype,tumor_type,input,ref_genome,ref_rna,gtf
+BALL_cdna,cdna,all,test_data/fastq/BALL_cdna.fastq.gz,/workspaces/test_data/ref_test/hg38.fa,/workspaces/test_data/ref_test/gencode.v49.transcripts.fa,/workspaces/test_data/ref_test/gencode.v49.annotation.gtf
+TALL_drna,drna,cascade,test_data/fastq/TALL_drna,/workspaces/test_data/ref_test/hg38.fa,/workspaces/test_data/ref_test/gencode.v49.transcripts.fa,/workspaces/test_data/ref_test/gencode.v49.annotation.gtf

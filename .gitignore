@@ -16,5 +16,10 @@ test_*
 *.pod5
 *.bam
 jaffal_refs/
+ctat_genome_lib/
 agfusion_refs/
 mitelman/
+# Synthetic reads and configuration of the test_data profile
+!/test_data/
+!/test_data/**
+!/conf/profiles/test_data.config

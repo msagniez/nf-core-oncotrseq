@@ -539,6 +539,10 @@ workflow PIPELINE_COMPLETION {
     main:
     summary_params = paramsSummaryMap(workflow, parameters_schema: "nextflow_schema.json")
 
+    // params and workflow.start can't be read in workflow.onComplete
+    def print_references = params.print_references
+    def started          = System.currentTimeMillis()
+
     //
     // Completion email and summary
     //
@@ -556,6 +560,9 @@ workflow PIPELINE_COMPLETION {
         }
 
         completionSummary(monochrome_logs)
+        if (print_references) {
+            log.info referenceLocations(started)
+        }
         if (hook_url) {
             imNotification(summary_params, hook_url)
         }
@@ -571,6 +578,48 @@ workflow PIPELINE_COMPLETION {
     FUNCTIONS
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
+//
+// Location of all the reference files, for --print_references: those of the samplesheet, and those that
+// the pipeline downloads to --reference_cache_dir. started: start of the run, in milliseconds
+//
+def referenceLocations(started) {
+    def rows  = []
+    def cache = file(params.reference_cache_dir)
+
+    // From the samplesheet
+    def samples = file(params.input).splitCsv(header: true, strip: true)
+    [ref_genome: 'Genome', ref_rna: 'Transcriptome', gtf: 'Annotation'].each { column, label ->
+        samples.collect { row -> row[column] }.findAll().unique().each { path -> rows << [label, path, 'samplesheet'] }
+    }
+    if (params.ref_dir)          rows << ['Directory of references', file(params.ref_dir), '--ref_dir']
+    if (params.signature_models) rows << ['SIGNATURE models', file(params.signature_models), '--signature_models']
+
+    // Given with an option, or downloaded: complete is the file made at the end of the download
+    def origin = { complete -> complete.lastModified() >= started ? 'downloaded by this run' : 'downloaded by an earlier run' }
+    def add = { label, option, dir ->
+        if (params[option]) {
+            rows << [label, file(params[option]), "--${option}"]
+            return
+        }
+        def store  = file("${cache}/${dir}")
+        def stored = (store.exists() ? store.toRealPath().listFiles() : [])    // listFiles does not follow links
+            .findAll { f -> f.name.endsWith('.complete') || f.name == 'mitelman_fusions.tsv' }
+            .sort { f -> f.name }
+        stored.each { f -> rows << [label, f.toString().replaceFirst(/\.complete$/, ''), origin(f)] }
+        if (!stored) rows << [label, '-', 'not downloaded: not needed by this run, or the download failed']
+    }
+    // Fusions are not detected with --skip_quantif
+    if (!skipQuantif()) {
+        if (!params.skip_jaffal)          add('JAFFAL', 'jaffal_refs', 'jaffal_refs')
+        if (!params.skip_ctat_lr_fusion)  add('CTAT-LR-fusion', 'ctat_genome_lib', 'ctat_genome_lib')
+        if (!params.skip_agfusion)        add('AGFusion', 'agfusion_refs', 'agfusion_refs')
+        if (!params.skip_mitelman)        add('Mitelman database', 'mitelman_db', 'mitelman')
+    }
+
+    def width = rows.collect { row -> row[0].size() }.max()
+    return (['Location of the reference files:'] + rows.collect { label, path, from -> "  ${label.padRight(width)}  ${path}  (${from})" }).join('\n')
+}
+
 //
 // Check and validate pipeline parameters
 //

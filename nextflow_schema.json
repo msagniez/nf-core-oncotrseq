@@ -241,7 +241,7 @@
             "type": "integer",
             "minimum": 0,
             "default": 3,
-            "description": "Maximum number of fusions with figures (FIGENO and AGFusion) in the report, for each timepoint of JAFFAL, FusionSeeker and LongGF. The first ones are kept, sorted by confidence (JAFFAL), supporting reads, presence in COSMIC (JAFFAL) and number of entries in the Mitelman database. The table still has all the fusions. 0: no figure."
+            "description": "Maximum number of fusions with figures (FIGENO and AGFusion) in the report, for each timepoint of JAFFAL, FusionSeeker, LongGF and CTAT-LR-fusion. The first ones are kept, sorted by confidence (JAFFAL), supporting reads, presence in COSMIC (JAFFAL) and number of entries in the Mitelman database. The table still has all the fusions. 0: no figure."
         },
         "fusilli_list": {
             "type": "string",
@@ -263,7 +263,12 @@
         "reference_cache_dir": {
             "type": "string",
             "format": "directory-path",
-            "description": "Directory where the reference files downloaded by the pipeline are kept (jaffal_refs, 5 GB per genome; agfusion_refs, 3.4 GB; mitelman). Default: the launch directory."
+            "description": "Directory where the reference files downloaded by the pipeline are kept (jaffal_refs, 5 GB per genome; ctat_genome_lib, 28 GB; agfusion_refs, 3.4 GB; mitelman). Default: the launch directory."
+        },
+        "print_references": {
+            "type": "boolean",
+            "description": "Print the location of all the reference files at the end of the run: those of the samplesheet and those downloaded by the pipeline. Set by the test_data profile.",
+            "default": false
         },
         "jaffal_script": {
             "type": "string",
@@ -286,6 +291,17 @@
             "description": "Do not run LongGF.",
             "default": false
         },
+        "skip_ctat_lr_fusion": {
+            "type": "boolean",
+            "default": false,
+            "description": "Do not run CTAT-LR-fusion."
+        },
+        "ctat_genome_lib": {
+            "type": "string",
+            "format": "directory-path",
+            "exists": true,
+            "description": "Directory of a CTAT genome library (ctat_genome_lib_build_dir). Default: the library of GRCh38 with GENCODE 49 is downloaded once (only the files needed: 7.7 GB, 28 GB on the disk) and kept in --reference_cache_dir."
+        },
         "skip_agfusion": {
             "type": "boolean",
             "description": "Do not predict the fusion proteins with AGFusion.",
@@ -299,7 +315,7 @@
         },
         "skip_figeno": {
             "type": "boolean",
-            "description": "Do not draw the reads of the fusions found by JAFFAL with FIGENO.",
+            "description": "Do not draw the reads of the fusions with FIGENO.",
             "default": false
         },
         "skip_mitelman": {

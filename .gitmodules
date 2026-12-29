@@ -86,3 +86,7 @@
 	path = modules/local/LongGF
 	url = https://github.com/msagniez/modules_containers.git
 	branch = LongGF
+[submodule "modules/local/CTAT-LR-fusion"]
+	path = modules/local/CTAT-LR-fusion
+	url = https://github.com/msagniez/modules_containers.git
+	branch = CTAT-LR-fusion

@@ -7,6 +7,8 @@
       back to fastq with --skip_mapping
     - FusionSeeker (unless --skip_fusionseeker): from the sorted alignments
     - LongGF (unless --skip_longgf): from the alignments sorted by name
+    - CTAT-LR-fusion (unless --skip_ctat_lr_fusion): from the sorted alignments if they were made with
+      the genome of the CTAT library, otherwise from the same fastq files as JAFFAL
     - One run per timepoint with --downsamp
     - The report section is made by the FUSION_ANNOTATION subworkflow
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -23,6 +25,9 @@ include { JAFFAL_REFERENCES } from '../../../modules/local/utils/jaffal_referenc
 include { JAFFAL            } from '../../../modules/local/utils/jaffal.nf'
 include { FUSIONSEEKER      } from '../../../modules/local/FusionSeeker/main.nf'
 include { LONGGF            } from '../../../modules/local/LongGF/main.nf'
+include { CTAT_GENOME_LIBRARY } from '../../../modules/local/CTAT-LR-fusion/main.nf'
+include { CTAT_LR_FUSION_MODE } from '../../../modules/local/CTAT-LR-fusion/main.nf'
+include { CTAT_LR_FUSION      } from '../../../modules/local/CTAT-LR-fusion/main.nf'
 include { SAMTOOLS_SORT as SAMTOOLS_SORT_LONGGF } from '../../../modules/local/samtools/main.nf'
 include { SAMTOOLS_TOFASTQ as SAMTOOLS_TOFASTQ_JAFFAL } from '../../../modules/local/samtools/main.nf'
 include { skipMapping       } from '../../../subworkflows/local/utils_nfcore_oncotrseq_pipeline'
@@ -89,6 +94,11 @@ def jaffalReferences() {
     ]
 }
 
+// CTAT genome library made for CTAT-LR-fusion 1.7, one of those of modules/local/CTAT-LR-fusion/scripts/libraries.
+// There is none for hg19 and hs1 anymore, and this one has no COSMIC annotation, unlike the older ones.
+// https://data.broadinstitute.org/Trinity/CTAT_RESOURCE_LIB/ctat_resource_catalog.json
+def ctatLibrary() { return 'GRCh38_gencode_v49_CTAT_lib_Dec152026' }
+
 // Results of JAFFAL without its COSMIC columns, for --hide_cosmic
 def withoutCosmic(results) {
     def lines = results.readLines().collect { line -> line.split(',', -1) as List }
@@ -144,17 +154,60 @@ workflow FUSION_DETECTION {
         ch_gene_bed
     )
 
+    // CTAT-LR-fusion, first part: for each sample, can its alignments be used? They are if they were made
+    // with the genome of the CTAT library
+    ch_ctat_modes    = Channel.empty()    // [ [sample, timepoint], meta, 'bam' or 'reads', genome of the breakpoints, reason ]
+    ch_ctat_versions = Channel.empty()
+    if (!params.skip_ctat_lr_fusion) {
+        // Library: --ctat_genome_lib, or downloaded once
+        def library = ctatLibrary()
+        def store   = "${params.reference_cache_dir}/ctat_genome_lib/${library}"
+        if (params.ctat_genome_lib) {
+            def given = file(params.ctat_genome_lib, type: 'dir', checkIfExists: true)
+            def build = file("${given}/ctat_genome_lib_build_dir")    // as in the archives of the libraries
+            ch_ctat_library = Channel.value(build.exists() ? build : given)
+        } else if (file("${store}.complete").exists() && file(store).exists()) {
+            ch_ctat_library = Channel.value(file(store))
+        } else {
+            log.info "Downloading the CTAT genome library (7.7 GB, 28 GB unpacked) to ${params.reference_cache_dir}/ctat_genome_lib. This takes about 30 minutes with a connection of 15 MB/s, and is only done once."
+            CTAT_GENOME_LIBRARY(library)
+            ch_ctat_library = CTAT_GENOME_LIBRARY.out.library.map { name, dir, complete -> dir }.first()
+        }
+
+        CTAT_LR_FUSION_MODE(ch_sorted.map { meta, bam, bai -> tuple(meta, bam) }.combine(ch_ctat_library))
+
+        ch_ctat_modes = CTAT_LR_FUSION_MODE.out.mode.map { meta, result ->
+            def (mode, genome, reason) = result.text.trim().split('\t') as List
+            // With the BAM, the breakpoints are on the genome of the sample, whatever its name
+            tuple(fusionKey(meta), meta, mode, mode == 'bam' ? meta.ref_name : genome, reason)
+        }
+        ch_ctat_modes
+            .filter { key, meta, mode, genome, reason -> mode == 'reads' }
+            .subscribe { key, meta, mode, genome, reason ->
+                log.warn "${fusionSampleLabel(meta)}: CTAT-LR-fusion will align the reads again, as the alignments can't be used (${reason})."
+            }
+    }
+
+    // Reads for JAFFAL and CTAT-LR-fusion: the fastq files of the workflow or, with --skip_mapping, those made
+    // from the BAM. Without JAFFAL, only for the samples whose alignments can't be used by CTAT-LR-fusion
+    ch_fastq          = ch_reads
+    ch_fastq_versions = Channel.empty()
+    if (skipMapping()) {
+        ch_to_fastq = params.skip_jaffal
+            ? ch_reads
+                .map { meta, bam -> tuple(fusionKey(meta), meta, bam) }
+                .join(ch_ctat_modes.filter { key, meta, mode, genome, reason -> mode == 'reads' }.map { key, meta, mode, genome, reason -> tuple(key, mode) })
+                .map { key, meta, bam, mode -> tuple(meta, bam) }
+            : ch_reads
+        SAMTOOLS_TOFASTQ_JAFFAL(ch_to_fastq)
+        ch_fastq          = SAMTOOLS_TOFASTQ_JAFFAL.out.fq
+        ch_fastq_versions = SAMTOOLS_TOFASTQ_JAFFAL.out.versions.first()
+    }
+
     // JAFFAL. Reference files: --jaffal_refs, or those of the genome of the sample, downloaded once
     ch_jaffal_fusions  = Channel.empty()
     ch_jaffal_versions = Channel.empty()
     if (!params.skip_jaffal) {
-        ch_fastq = ch_reads
-        if (skipMapping()) {
-            SAMTOOLS_TOFASTQ_JAFFAL(ch_reads)
-            ch_fastq           = SAMTOOLS_TOFASTQ_JAFFAL.out.fq
-            ch_jaffal_versions = SAMTOOLS_TOFASTQ_JAFFAL.out.versions.first()
-        }
-
         if (params.jaffal_refs) {
             def refs = file(params.jaffal_refs, type: 'dir', checkIfExists: true)
             ch_jaffal_in = ch_fastq.map { meta, reads -> tuple(meta, reads, null, null, refs) }
@@ -193,7 +246,7 @@ workflow FUSION_DETECTION {
             params.jaffal_script ? file(params.jaffal_script, checkIfExists: true) : []
         )
         ch_jaffal_fusions  = JAFFAL.out.fusions
-        ch_jaffal_versions = ch_jaffal_versions.mix(JAFFAL.out.versions.first())
+        ch_jaffal_versions = JAFFAL.out.versions.first()
 
         // JAFFAL.csv is not published with --hide_cosmic (see conf/modules.config): this one is
         if (params.hide_cosmic) {
@@ -235,6 +288,29 @@ workflow FUSION_DETECTION {
             .mix(SAMTOOLS_SORT_LONGGF.out.versions.first())
     }
 
+    // CTAT-LR-fusion, second part. If it aligns the reads again, its breakpoints are on the genome of the library: it
+    // becomes the ref_name of meta, which names the files
+    ch_ctat_fusions = Channel.empty()
+    if (!params.skip_ctat_lr_fusion) {
+        ch_ctat_inputs = ch_ctat_modes
+            .branch { key, meta, mode, genome, reason ->
+                bam: mode == 'bam'
+                    return tuple(key, meta + [ref_name: genome])
+                reads: true
+                    return tuple(key, meta + [ref_name: genome])
+            }
+
+        CTAT_LR_FUSION(
+            ch_ctat_inputs.bam
+                .join(ch_sorted.map { meta, bam, bai -> tuple(fusionKey(meta), bam) })
+                .mix(ch_ctat_inputs.reads.join(ch_fastq.map { meta, reads -> tuple(fusionKey(meta), reads) }))
+                .map { _key, meta, reads -> tuple(meta, reads) }
+                .combine(ch_ctat_library)
+        )
+        ch_ctat_fusions  = CTAT_LR_FUSION.out.oriented
+        ch_ctat_versions = CTAT_LR_FUSION.out.versions.first()
+    }
+
     // Results of all the tools for every sample and timepoint, with the reason when there is none
     ch_results = ch_reads
         .map { meta, reads -> tuple(fusionKey(meta), meta) }
@@ -243,7 +319,9 @@ workflow FUSION_DETECTION {
         .join(ch_jaffal_fusions.map { meta, fusions -> tuple(fusionKey(meta), fusions) }, remainder: true)
         .join(ch_fusionseeker_fusions.map { meta, fusions -> tuple(fusionKey(meta), fusions) }, remainder: true)
         .join(ch_longgf_fusions.map { meta, fusions -> tuple(fusionKey(meta), fusions) }, remainder: true)
-        .map { _key, meta, status, fusilli, jaffal, fusionseeker, longgf ->
+        .join(ch_ctat_fusions.map { meta, fusions -> tuple(fusionKey(meta), fusions) }, remainder: true)
+        .join(ch_ctat_modes.map { key, meta, mode, genome, reason -> tuple(key, [mode: mode, genome: genome, reason: reason]) }, remainder: true)
+        .map { _key, meta, status, fusilli, jaffal, fusionseeker, longgf, ctat, ctat_input ->
             def fusilli_note = status == 'not_grch38' ? 'Not analysed (reads not aligned to GRCh38)'
                 : !status || !fusilli                 ? 'Not analysed (the analysis failed)'
                 : status == 'no_split_reads'          ? 'Not possible (no supplementary alignment in the BAM)'
@@ -258,7 +336,10 @@ workflow FUSION_DETECTION {
             def longgf_note = params.skip_longgf ? 'Not analysed (--skip_longgf)'
                 : !longgf ? 'Not analysed (the analysis failed)'
                 : null
-            tuple(meta, fusilli, fusilli_note, jaffal, jaffal_note, fusionseeker, fusionseeker_note, longgf, longgf_note)
+            def ctat_note = params.skip_ctat_lr_fusion ? 'Not analysed (--skip_ctat_lr_fusion)'
+                : !ctat ? 'Not analysed (the analysis failed)'
+                : null
+            tuple(meta, fusilli, fusilli_note, jaffal, jaffal_note, fusionseeker, fusionseeker_note, longgf, longgf_note, ctat, ctat_note, ctat_input)
         }
 
     ch_versions = SAMTOOLS_BAMTOPAF.out.versions.first()
@@ -266,13 +347,17 @@ workflow FUSION_DETECTION {
         .mix(ch_jaffal_versions)
         .mix(ch_fusionseeker_versions)
         .mix(ch_longgf_versions)
+        .mix(ch_fastq_versions)
+        .mix(ch_ctat_versions)
 
     emit:
     fusions        = FUSILLI_PREDICT.out.fusilli_fusion_list  // [ meta, txt ] per sample, empty file if no fusion
     jaffal         = ch_jaffal_fusions                        // [ meta, csv ] per sample, empty with --skip_jaffal
     fusionseeker   = ch_fusionseeker_fusions                  // [ meta, tsv ] per sample, empty with --skip_fusionseeker
     longgf         = ch_longgf_fusions                        // [ meta, tsv ] per sample, empty with --skip_longgf
-    results        = ch_results                               // [ meta, then the results and note of fusilli, jaffal, fusionseeker and longgf ] per sample and timepoint
+    ctat_lr_fusion = ch_ctat_fusions                          // [ meta, tsv ] per sample, empty with --skip_ctat_lr_fusion
+    results        = ch_results                               // [ meta, then the results and note of fusilli, jaffal, fusionseeker, longgf and
+                                                              //   ctat_lr_fusion, and how the latter was run: mode, genome, reason ] per sample and timepoint
     versions       = ch_versions                              // All tool versions
 }
 /*
