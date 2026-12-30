@@ -19,10 +19,10 @@
 
 ```mermaid
 flowchart LR
-    FQ[FASTQ] --> DS["Downsampling by<br/>sequencing time (optional)"]
-    DS --> MAP["Alignment<br/>minimap2"]
-    MAP --> BAM[Aligned reads]
-    UBAM["BAM<br/>--skip_mapping"] -.-> BAM
+    FQ[FASTQ] --> MAP["Alignment<br/>minimap2"]
+    MAP --> DS["Downsampling by<br/>sequencing time (optional)"]
+    DS --> BAM[Aligned reads]
+    UBAM["BAM<br/>--skip_mapping"] -.-> DS
     BAM --> QC["Alignment statistics<br/>cramino"]
     BAM --> QUANT["Quantification<br/>oarfish"]
     BAM --> FUS["Fusion detection<br/>FUSILLI, JAFFAL,<br/>FusionSeeker, LongGF,<br/>CTAT-LR-fusion"]
@@ -34,8 +34,8 @@ flowchart LR
     ANNOT --> REPORT
 ```
 
-1. **Downsampling** (optional): keep the reads of the first hours of sequencing ([ontime](https://github.com/mbhall88/ontime)).
-2. **Alignment** to the genome ([minimap2](https://github.com/lh3/minimap2), [samtools](https://github.com/samtools/samtools)), with statistics ([seqkit](https://bioinf.shenwei.me/seqkit/), [cramino](https://github.com/wdecoster/cramino)).
+1. **Alignment** to the genome ([minimap2](https://github.com/lh3/minimap2), [samtools](https://github.com/samtools/samtools)), with statistics ([seqkit](https://bioinf.shenwei.me/seqkit/), [cramino](https://github.com/wdecoster/cramino)).
+2. **Downsampling** (optional): keep the reads of the first hours of sequencing ([ontime](https://github.com/mbhall88/ontime)).
 3. **Quantification** of the transcripts ([oarfish](https://github.com/COMBINE-lab/oarfish)), then of the genes ([tximport](https://bioconductor.org/packages/tximport)).
 4. **Classification** ([MnM](https://github.com/princessmaximacenter/MnM), [ALLcatchR](https://github.com/ThomasBeder/ALLCatchR), [MD-ALL](https://github.com/gu-lab20/MD-ALL), SIGNATURE).
 5. **Fusion detection** ([FUSILLI](https://github.com/jwanglab/fusilli), [JAFFAL](https://github.com/Oshlack/JAFFA), [FusionSeeker](https://github.com/Maggi-Chen/FusionSeeker), [LongGF](https://github.com/WGLab/LongGF), [CTAT-LR-fusion](https://github.com/TrinityCTAT/CTAT-LR-fusion)). JAFFAL aligns the reads itself, the others use the alignment above.
@@ -135,7 +135,7 @@ With `--skip_mapping`, `ref_genome` must be the genome to which the reads were a
 --downsamp 1h,6h,24h,FULL
 ```
 
-Only whole hours are accepted. The reads must have their start time: in the header of the FASTQ files, or in the `st` tag of the BAM files. BAM files made by this pipeline keep this tag if the FASTQ files had it. The report has one tab or section per timepoint.
+Only whole hours are accepted. Each sample is aligned once, with the reads of its longest timepoint: the alignments of the other timepoints are taken from it. The reads must have their start time: in the header of the FASTQ files, or in the `st` tag of the BAM files. BAM files made by this pipeline keep this tag if the FASTQ files had it. The report has one tab or section per timepoint.
 
 ## Classification
 

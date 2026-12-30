@@ -2,6 +2,7 @@
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     nf-core/oncotrseq: Mapping Subworkflow
     - Handles mapping of reads to reference using minimap2 and downstream processing
+    - With --downsamp, only aligns the longest timepoint: the alignments of the others are taken from it
     - With --skip_mapping, takes aligned BAMs and only runs the downstream processing
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
@@ -15,6 +16,7 @@ include { MINIMAP2_ALIGN as MINIMAP2_ALIGN_CDNA  } from '../../../modules/local/
 include { MINIMAP2_ALIGN as MINIMAP2_ALIGN_DRNA  } from '../../../modules/local/minimap2/main.nf'                   // minimap2 alignment for dRNA
 include { SAMTOOLS_TOBAM                         } from '../../../modules/local/samtools/main.nf'                   // Convert SAM to BAM
 include { SAMTOOLS_UNIQUE_TAGS                   } from '../../../subworkflows/local/utils/samtools_unique_tags.nf'  // Remove repeated tags
+include { ONTIME_RANGE_FILTER as ONTIME_RANGE_FILTER_ALIGNED } from '../../../modules/local/ontime/main.nf'         // Alignments of a timepoint
 include { SAMTOOLS_SORT                          } from '../../../modules/local/samtools/main.nf'                   // Sort BAM
 include { SAMTOOLS_COLLATE                       } from '../../../subworkflows/local/utils/samtools_collate.nf'     // Collate BAM
 include { SAMTOOLS_MERGE as SAMTOOLS_MERGE_CHUNK } from '../../../modules/local/samtools/main.nf'                   // Merge BAMs
@@ -29,6 +31,7 @@ include { paramsSummaryMap                       } from 'plugin/nf-schema'      
 include { paramsSummaryMultiqc                   } from '../../../subworkflows/nf-core/utils_nfcore_pipeline'       // MultiQC summary
 include { softwareVersionsToYAML                 } from '../../../subworkflows/nf-core/utils_nfcore_pipeline'       // Version reporting
 include { skipMapping                            } from '../../../subworkflows/local/utils_nfcore_oncotrseq_pipeline' // True with --skip_mapping
+include { parseDownsampParam                     } from '../../../subworkflows/local/utils_nfcore_oncotrseq_pipeline' // Timepoints of --downsamp
 include { timepointRank                          } from '../../../subworkflows/local/utils_nfcore_oncotrseq_pipeline' // Order of the timepoints
 include { methodsDescriptionText                 } from '../../../subworkflows/local/utils_nfcore_oncotrseq_pipeline' // Methods for MultiQC
 
@@ -68,7 +71,14 @@ workflow MAPPING {
         SEQKIT_STATS(in_ch.map { meta, biotype, reads -> tuple(meta, reads) })
         ch_seqkit_out = SEQKIT_STATS.out.stats
 
+        // --downsamp: each timepoint holds all the reads of the shorter ones, so only the longest (FULL if
+        // asked for) is aligned
+        def timepoints = params.downsamp ? parseDownsampParam(params.downsamp) : []
+        def longest    = timepoints.max { label, hours -> timepointRank(label) }
+        def shorter    = timepoints.findAll { timepoint -> timepoint != longest }
+
         in_ch
+            .filter { meta, biotype, reads -> !longest || meta.timepoint == longest[0] }
             .map { meta, biotype, reads ->
                 // One or several FASTQ files: all of them are given to minimap2. A directory of
                 // the samplesheet is already replaced by the list of its files (see
@@ -112,12 +122,22 @@ workflow MAPPING {
         // Tags copied from the fastq headers (-y) can repeat those of minimap2, which
         // makes ontime and oarfish fail
         SAMTOOLS_UNIQUE_TAGS(SAMTOOLS_TOBAM.out.bamfile)
-        ch_bam = SAMTOOLS_UNIQUE_TAGS.out.bamfile
+        ch_aligned = SAMTOOLS_UNIQUE_TAGS.out.bamfile
+
+        // Alignments of the other timepoints, from the start time of the reads (st tag, copied from the fastq
+        // headers by -y). ontime reads the file from start to end and needs no index, hence the empty list
+        ONTIME_RANGE_FILTER_ALIGNED(
+            ch_aligned
+                .combine(Channel.fromList(shorter))
+                .map { meta, bam, label, hours -> tuple(meta + [timepoint: label], bam, [], 0, hours) }
+        )
+        ch_bam = ch_aligned.mix(ONTIME_RANGE_FILTER_ALIGNED.out.bam)
 
         ch_versions = MINIMAP2_ALIGN_CDNA.out.versions
             .mix(MINIMAP2_ALIGN_DRNA.out.versions)
             .mix(SAMTOOLS_TOBAM.out.versions)
             .mix(SAMTOOLS_UNIQUE_TAGS.out.versions)
+            .mix(ONTIME_RANGE_FILTER_ALIGNED.out.versions)
     }
 
     // Sort and index BAM

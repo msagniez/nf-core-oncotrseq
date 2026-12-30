@@ -311,6 +311,16 @@ workflow FUSION_DETECTION {
         ch_ctat_versions = CTAT_LR_FUSION.out.versions.first()
     }
 
+    // Results of each tool that gives breakpoints, as soon as it has finished with a sample and timepoint. genome: the one
+    // of the breakpoints, which can be another one than that of the alignments (ref_name) for CTAT-LR-fusion
+    ch_calls = ch_jaffal_fusions.map { meta, fusions -> tuple(meta, 'jaffal', meta.ref_name, fusions) }
+        .mix(ch_fusionseeker_fusions.map { meta, fusions -> tuple(meta, 'fusionseeker', meta.ref_name, fusions) })
+        .mix(ch_longgf_fusions.map { meta, fusions -> tuple(meta, 'longgf', meta.ref_name, fusions) })
+        .mix(ch_ctat_modes
+            .map { key, meta, mode, genome, reason -> tuple(key, meta, genome) }
+            .join(ch_ctat_fusions.map { meta, fusions -> tuple(fusionKey(meta), fusions) })
+            .map { _key, meta, genome, fusions -> tuple(meta, 'ctat_lr_fusion', genome, fusions) })
+
     // Results of all the tools for every sample and timepoint, with the reason when there is none
     ch_results = ch_reads
         .map { meta, reads -> tuple(fusionKey(meta), meta) }
@@ -358,6 +368,7 @@ workflow FUSION_DETECTION {
     ctat_lr_fusion = ch_ctat_fusions                          // [ meta, tsv ] per sample, empty with --skip_ctat_lr_fusion
     results        = ch_results                               // [ meta, then the results and note of fusilli, jaffal, fusionseeker, longgf and
                                                               //   ctat_lr_fusion, and how the latter was run: mode, genome, reason ] per sample and timepoint
+    calls          = ch_calls                                 // [ meta, tool, genome, results ] per tool, sample and timepoint
     versions       = ch_versions                              // All tool versions
 }
 /*

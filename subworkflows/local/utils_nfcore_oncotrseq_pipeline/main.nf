@@ -89,6 +89,32 @@ def timepointRank(timepoint) {
     return matcher.matches() ? matcher.group(1).toInteger() : Integer.MAX_VALUE
 }
 
+// Parse a --downsamp value such as "1h" or "1h,2h,72h,FULL" into a list of
+// [label, hours] pairs, e.g. [ ["1h", 1], ["2h", 2], ["72h", 72], ["FULL", "FULL"] ]
+// The special token 'FULL' (case-insensitive) means: keep the complete,
+// unfiltered set of reads for that sample alongside the timed subsets.
+def parseDownsampParam(String downsampStr) {
+    if (!downsampStr?.trim()) {
+        return []
+    }
+
+    return downsampStr.split(',').collect { token ->
+        token = token.trim()
+
+        if (token.toUpperCase() == 'FULL') {
+            return ['FULL', 'FULL']
+        }
+
+        def matcher = token =~ /^(\d+)h$/
+        if (!matcher.matches()) {
+            error "Invalid --downsamp value '${token}'. Only integer hours are supported (e.g. '1h,2h,72h,FULL')."
+        }
+
+        def hours = matcher[0][1].toInteger()
+        [token, hours]
+    }
+}
+
 workflow PIPELINE_INITIALISATION {
 
     take:

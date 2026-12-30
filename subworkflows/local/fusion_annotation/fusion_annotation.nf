@@ -23,6 +23,8 @@ include { AGFUSION_ANNOTATE   } from '../../../modules/local/AGFusion/main.nf'
 include { MITELMAN_FUSIONS    } from '../../../modules/local/utils/mitelman_fusions.nf'
 include { JAFFAL_FIGENO_INPUTS } from '../../../modules/local/JAFFAL/main.nf'
 include { FIGENO_SV_FIGURE    } from '../../../modules/local/figeno/main.nf'
+include { TEXT_FILE as FIGENO_FUSIONS } from '../../../modules/local/utils/text_file.nf'
+include { TEXT_FILE as FIGENO_REGION  } from '../../../modules/local/utils/text_file.nf'
 include { FUSION_FIGURES      } from '../../../modules/local/utils/fusion_figures.nf'
 include { QUARTO_TABLE        } from '../../../modules/local/quarto/main.nf'
 include { QUARTO_TEXT         } from '../../../modules/local/quarto/main.nf'
@@ -142,6 +144,11 @@ def orientedFusions(results, genome) {
             ffpm : row.ffpm, annotations: row.annotations   // only given by CTAT-LR-fusion
         ]
     }
+}
+
+// Same, from the id of the tool
+def toolFusions(tool_id, results, genome) {
+    return tool_id == 'jaffal' ? jaffalFusions(results, genome) : orientedFusions(results, genome)
 }
 
 // For the published table. Fusions of a timepoint, all tools together: list of
@@ -442,6 +449,8 @@ workflow FUSION_ANNOTATION {
                  // timepoint. fusilli, jaffal, fusionseeker, longgf, ctat: files of the tools, null if there is
                  // none. *_note: why there is no result, null if the tool has run.
                  // ctat_input: [mode (bam or reads), genome, reason], null if not known
+    ch_calls     // [ meta, tool, genome, results ] same results of the tools that give breakpoints, each one as soon as
+                 // it is available. genome: the one of the breakpoints
     ch_bam       // [ meta (id, timepoint), bam, bai ] sorted and indexed alignments
     ch_gtf       // [ sample, gtf ] annotation of the samplesheet, only used to know where the genes are
 
@@ -539,47 +548,56 @@ workflow FUSION_ANNOTATION {
     // -------------------------------------------------------------------------
     // FIGENO, one task per fusion: it would otherwise draw all of them at the same time, whatever the
     // number of CPUs, and it reads all the alignments of the region. Only the fusions with figures in
-    // the report (--fusion_max_figures) are drawn
+    // the report (--fusion_max_figures) are drawn. Each tool is drawn as soon as it has finished with a
+    // timepoint, without waiting for the other tools and samples: collectFile can't be used here
     // -------------------------------------------------------------------------
     ch_read_figures = Channel.empty()
     if (!params.skip_figeno && breakpointTools() && maxFigures() > 0) {
-        ch_samples
-            .map { sample, genome, timepoints -> genome }
+        ch_calls
+            .map { meta, tool, genome, results -> meta.ref_name }
             .unique()
             .filter { genome -> !figenoAvailable(genome) }
             .subscribe { genome -> log.warn "FIGENO skipped for the samples aligned to ${genome}: only available for hg38." }
 
-        // By name of timepoint and tool: <sample>[_<timepoint>][_<tool>], without tool for JAFFAL
-        ch_figeno_in = ch_samples
-            .combine(ch_mitelman)
-            .flatMap { sample, genome, timepoints, mitelman ->
-                [timepoints, breakpointTools()].combinations()
-                    .findAll { timepoint, tool -> timepoint[tool.id].any { it.shown && drawable(it, genome) } }
-                    .collect { timepoint, tool -> tuple(figureLabel(sample, timepoint, tool), [sample: sample, tool: tool.id, bam: fusionSampleLabel(sample, timepoint.timepoint)], figenoCsv(reportedFusions(sample, timepoint, mitelman, tool).take(maxFigures()).collectMany { it.breakpoints })) }
-            }
+        // One csv per timepoint and tool, named <sample>[_<timepoint>][_<tool>], without tool for JAFFAL.
+        // The fusions are chosen as for the report (see figureFragment)
+        FIGENO_FUSIONS(
+            ch_calls
+                .combine(ch_mitelman)
+                .map { meta, tool_id, genome, results, mitelman ->
+                    def tool      = breakpointTools().find { it.id == tool_id }
+                    def sample    = meta.id.toString()
+                    def timepoint = [timepoint: meta.timepoint ? meta.timepoint.toString() : null, (tool_id): toolFusions(tool_id, results, genome)]
+                    def fusions   = reportedFusions(sample, timepoint, mitelman, tool).take(maxFigures())
+                        .collectMany { it.breakpoints }
+                        .findAll { drawable(it, meta.ref_name) }
+                    def label     = figureLabel(sample, timepoint, tool)
+                    tuple([sample: sample, tool: tool_id, bam: fusionSampleLabel(sample, timepoint.timepoint), id: label], "${label}.csv".toString(), fusions)
+                }
+                .filter { meta, name, fusions -> fusions }
+                .map { meta, name, fusions -> tuple(meta, name, figenoCsv(fusions)) }
+        )
 
         JAFFAL_FIGENO_INPUTS(
-            ch_figeno_in
-                .collectFile { label, origin, csv -> ["${label}.csv", csv] }
-                .map { csv -> tuple(csv.baseName, csv) }
-                .join(ch_figeno_in.map { label, origin, csv -> tuple(label, origin) })
-                .map { label, csv, origin -> tuple(origin.sample, origin + [id: label], csv) }
+            FIGENO_FUSIONS.out.file
+                .map { meta, csv -> tuple(meta.sample, meta, csv) }
                 .combine(ch_gtf, by: 0)
                 .map { _sample, meta, csv, gtf -> tuple(meta, csv, gtf) }
         )
 
         // One file per fusion. FIGENO_SV_FIGURE needs 'fusions' in its name
-        ch_regions = JAFFAL_FIGENO_INPUTS.out.regions
-            .flatMap { meta, regions ->
-                regions.readLines().findAll { line -> line && !line.startsWith('#') }.collect { line -> tuple("${line.tokenize(' ')[0]}_fusions.txt".toString(), meta, line) }
-            }
+        FIGENO_REGION(
+            JAFFAL_FIGENO_INPUTS.out.regions
+                .flatMap { meta, regions ->
+                    regions.readLines().findAll { line -> line && !line.startsWith('#') }.collect { line ->
+                        tuple(meta, "${line.tokenize(' ')[0]}_fusions.txt".toString(), line + '\n')
+                    }
+                }
+        )
 
         FIGENO_SV_FIGURE(
-            ch_regions
-                .collectFile { name, meta, line -> [name, line + '\n'] }
-                .map { regions -> tuple(regions.name, regions) }
-                .join(ch_regions.map { name, meta, line -> tuple(name, meta) })
-                .map { name, regions, meta -> tuple(meta.id, meta, regions) }
+            FIGENO_REGION.out.file
+                .map { meta, regions -> tuple(meta.id, meta, regions) }
                 .combine(JAFFAL_FIGENO_INPUTS.out.vcf.map { meta, vcf -> tuple(meta.id, vcf) }, by: 0)
                 .map { _label, meta, regions, vcf -> tuple(meta.bam, meta, regions, vcf) }
                 .combine(ch_bam.map { meta, bam, bai -> tuple(fusionSampleLabel(meta.id.toString(), meta.timepoint), bam, bai) }, by: 0)

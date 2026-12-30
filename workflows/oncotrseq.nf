@@ -8,6 +8,7 @@ include { softwareVersionsToYAML    } from '../subworkflows/nf-core/utils_nfcore
 include { methodsDescriptionText    } from '../subworkflows/local/utils_nfcore_oncotrseq_pipeline'
 include { skipQuantif               } from '../subworkflows/local/utils_nfcore_oncotrseq_pipeline'
 include { skipMapping               } from '../subworkflows/local/utils_nfcore_oncotrseq_pipeline'
+include { parseDownsampParam        } from '../subworkflows/local/utils_nfcore_oncotrseq_pipeline'
 include { CAT_FASTQ                 } from '../modules/local/utils/cat_fastq.nf'
 include { MERGE_BAMS                } from '../subworkflows/local/merge_bams/merge_bams.nf'
 include { DOWNSAMPLE                } from '../subworkflows/local/downsample/downsample.nf'
@@ -26,32 +27,6 @@ include { QUARTO_TABLE              } from '../modules/local/quarto/main.nf'
     HELPER FUNCTIONS
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
-
-// Parse a --downsamp value such as "1h" or "1h,2h,72h,FULL" into a list of
-// [label, hours] pairs, e.g. [ ["1h", 1], ["2h", 2], ["72h", 72], ["FULL", "FULL"] ]
-// The special token 'FULL' (case-insensitive) means: keep the complete,
-// unfiltered set of reads for that sample alongside the timed subsets.
-def parseDownsampParam(String downsampStr) {
-    if (!downsampStr?.trim()) {
-        return []
-    }
-
-    return downsampStr.split(',').collect { token ->
-        token = token.trim()
-
-        if (token.toUpperCase() == 'FULL') {
-            return ['FULL', 'FULL']
-        }
-
-        def matcher = token =~ /^(\d+)h$/
-        if (!matcher.matches()) {
-            error "Invalid --downsamp value '${token}'. Only integer hours are supported (e.g. '1h,2h,72h,FULL')."
-        }
-
-        def hours = matcher[0][1].toInteger()
-        [token, hours]
-    }
-}
 
 // Build the meta map used from CLASSIFYING onwards. Each naming field is kept
 // on its own (for downstream use), and meta.id joins the ones that are set:
@@ -192,6 +167,7 @@ workflow ONCOTRSEQ {
         // Fusions of all the tools merged and annotated, and their section of the report
         FUSION_ANNOTATION (
             FUSION_DETECTION.out.results,
+            FUSION_DETECTION.out.calls,
             MAPPING.out.sortedbam,
             ref_classif.map { meta, ref_fa, ref_gtf, ref_fai -> tuple(meta.id.toString(), ref_gtf) }
         )
