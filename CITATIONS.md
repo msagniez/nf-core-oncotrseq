@@ -50,6 +50,8 @@
 
   > Qin Q, Popic V, Wienand K, Yu H, White E, Khorgade A, Shin A, Georgescu C, Campbell CD, Dondi A, Beerenwinkel N, Vazquez F, Al'Khafaji AM, Haas BJ. Accurate fusion transcript identification from long- and short-read isoform sequencing at bulk or single-cell resolution. Genome Res. 2025;35(4):967-986. doi: 10.1101/gr.279200.124.
 
+- [Stellerator](https://github.com/chusj-pigu/stellerator)
+
 - [AGFusion](https://github.com/murphycj/AGFusion)
 
 > Murphy, C., & Elemento, O. (2016). AGFusion: annotate and visualize gene fusions. bioRxiv, 080903. https://doi.org/10.1101/080903

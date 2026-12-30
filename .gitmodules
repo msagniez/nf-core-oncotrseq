@@ -90,3 +90,7 @@
 	path = modules/local/CTAT-LR-fusion
 	url = https://github.com/msagniez/modules_containers.git
 	branch = CTAT-LR-fusion
+[submodule "modules/local/stellerator"]
+	path = modules/local/stellerator
+	url = https://github.com/chusj-pigu/wf-modules
+	branch = stellerator

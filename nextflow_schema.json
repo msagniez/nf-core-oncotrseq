@@ -241,7 +241,7 @@
             "type": "integer",
             "minimum": 0,
             "default": 3,
-            "description": "Maximum number of fusions with figures (FIGENO and AGFusion) in the report, for each timepoint of JAFFAL, FusionSeeker, LongGF and CTAT-LR-fusion. The first ones are kept, sorted by confidence (JAFFAL), supporting reads, presence in COSMIC (JAFFAL) and number of entries in the Mitelman database. The table still has all the fusions. 0: no figure."
+            "description": "Maximum number of fusions with figures (FIGENO and AGFusion) in the report, for each timepoint of JAFFAL, FusionSeeker, LongGF, CTAT-LR-fusion and Stellerator. The first ones are kept, sorted by confidence (JAFFAL), supporting reads, presence in COSMIC (JAFFAL) and number of entries in the Mitelman database. The table still has all the fusions. 0: no figure."
         },
         "fusilli_list": {
             "type": "string",
@@ -301,6 +301,17 @@
             "format": "directory-path",
             "exists": true,
             "description": "Directory of a CTAT genome library (ctat_genome_lib_build_dir). Default: the library of GRCh38 with GENCODE 49 is downloaded once (only the files needed: 7.7 GB, 28 GB on the disk) and kept in --reference_cache_dir."
+        },
+        "skip_stellerator": {
+            "type": "boolean",
+            "description": "Do not run Stellerator.",
+            "default": false
+        },
+        "stellerator_list": {
+            "type": "string",
+            "format": "file-path",
+            "exists": true,
+            "description": "List of the fusions to look for with Stellerator: gene, partner and, optionally, tolerance of the breakpoints in bases (separated by tabs or spaces). The order of both genes has no meaning. Default: assets/stellerator/fusion-list.txt."
         },
         "skip_agfusion": {
             "type": "boolean",

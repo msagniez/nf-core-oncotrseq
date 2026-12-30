@@ -35,6 +35,7 @@ Each fusion was simulated with 24 reads, 8 of them in the first hour. The tools 
 | FusionSeeker   | BCR::ABL1, ETV6::RUNX1 | SET::NUP214, and PICALM::MLLT10 with another breakpoint and no gene order |
 | LongGF         | BCR::ABL1, ETV6::RUNX1 | SET::NUP214, PICALM::MLLT10                                               |
 | CTAT-LR-fusion | BCR::ABL1, ETV6::RUNX1 | SET::NUP214, PICALM::MLLT10                                               |
+| Stellerator    | BCR::ABL1, ETV6::RUNX1 | SET::NUP214, PICALM::MLLT10                                               |
 
 MnM and ALLcatchR give the right lineage (B-ALL and T-ALL). With so few reads, the scores of MnM are below its cut-off, and the subtypes are not reliable: these data show that the pipeline runs, not how accurate the classifiers are.
 

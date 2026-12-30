@@ -25,7 +25,7 @@ flowchart LR
     UBAM["BAM<br/>--skip_mapping"] -.-> DS
     BAM --> QC["Alignment statistics<br/>cramino"]
     BAM --> QUANT["Quantification<br/>oarfish"]
-    BAM --> FUS["Fusion detection<br/>FUSILLI, JAFFAL,<br/>FusionSeeker, LongGF,<br/>CTAT-LR-fusion"]
+    BAM --> FUS["Fusion detection<br/>FUSILLI, JAFFAL,<br/>FusionSeeker, LongGF,<br/>CTAT-LR-fusion, Stellerator"]
     QUANT --> CLASS["Classification<br/>MnM, ALLcatchR,<br/>MD-ALL, SIGNATURE"]
     UQ["Quantification files<br/>--skip_quantif"] -.-> CLASS
     FUS --> ANNOT["Annotation and figures<br/>Mitelman, AGFusion, FIGENO"]
@@ -38,7 +38,7 @@ flowchart LR
 2. **Downsampling** (optional): keep the reads of the first hours of sequencing ([ontime](https://github.com/mbhall88/ontime)).
 3. **Quantification** of the transcripts ([oarfish](https://github.com/COMBINE-lab/oarfish)), then of the genes ([tximport](https://bioconductor.org/packages/tximport)).
 4. **Classification** ([MnM](https://github.com/princessmaximacenter/MnM), [ALLcatchR](https://github.com/ThomasBeder/ALLCatchR), [MD-ALL](https://github.com/gu-lab20/MD-ALL), SIGNATURE).
-5. **Fusion detection** ([FUSILLI](https://github.com/jwanglab/fusilli), [JAFFAL](https://github.com/Oshlack/JAFFA), [FusionSeeker](https://github.com/Maggi-Chen/FusionSeeker), [LongGF](https://github.com/WGLab/LongGF), [CTAT-LR-fusion](https://github.com/TrinityCTAT/CTAT-LR-fusion)). JAFFAL aligns the reads itself, the others use the alignment above.
+5. **Fusion detection** ([FUSILLI](https://github.com/jwanglab/fusilli), [JAFFAL](https://github.com/Oshlack/JAFFA), [FusionSeeker](https://github.com/Maggi-Chen/FusionSeeker), [LongGF](https://github.com/WGLab/LongGF), [CTAT-LR-fusion](https://github.com/TrinityCTAT/CTAT-LR-fusion), [Stellerator](https://github.com/chusj-pigu/stellerator)). JAFFAL aligns the reads itself, the others use the alignment above.
 6. **Fusion annotation** ([Mitelman database](https://mitelmandatabase.isb-cgc.org), [AGFusion](https://github.com/murphycj/AGFusion)) and figures ([FIGENO](https://github.com/CompEpigen/figeno)).
 7. **Report** for each sample ([Quarto](https://quarto.org)).
 
@@ -174,11 +174,13 @@ The report marks a result as `PASS` if its score is higher than or equal to the 
 | FusionSeeker   | Any fusion.                                                                                                        | `--skip_fusionseeker`   |
 | LongGF         | Fusions between protein-coding, immunoglobulin and T-cell receptor genes.                                          | `--skip_longgf`         |
 | CTAT-LR-fusion | Any fusion. Only gives those that pass its filters, such as the known artefacts and the fusions of normal tissues. | `--skip_ctat_lr_fusion` |
+| Stellerator    | The fusions of a list (`--stellerator_list`).                                                                      | `--skip_stellerator`    |
 
 - **Report:** each tool has its own tab. Only the fusions with at least 3 supporting reads are shown (`--fusion_min_reads`). The files of each tool are not filtered with this threshold.
 - **Annotation:** the fusions are looked for in the Mitelman database. For the tools that give breakpoints (all except FUSILLI), AGFusion predicts the fusion protein and FIGENO draws the reads. A predicted protein is not evidence that the protein exists.
 - **Figures:** they are made for the first 3 fusions of each tool and timepoint (`--fusion_max_figures`, 0 for none).
-- **Gene order:** FusionSeeker and LongGF don't say which gene is 5' and which is 3'. The pipeline finds the order from the supporting reads.
+- **Gene order:** FusionSeeker, LongGF and Stellerator don't say which gene is 5' and which is 3'. The pipeline finds the order from the supporting reads.
+- **Stellerator:** its default list is [`assets/stellerator/fusion-list.txt`](assets/stellerator/fusion-list.txt). Each line has two genes, in any order, and optionally the tolerance of the breakpoints in bases. The report counts the reads of both strands together, and finds the breakpoints from the supporting reads: they can differ from the VCF of Stellerator, which is published as it is. The chromosomes of the BAM files must be named `chr1`, `chr2`...
 - **CTAT-LR-fusion:** it uses the alignments of the workflow, or the BAM files given with `--skip_mapping`, if they were made with the genome of its library (chromosomes with the same names and lengths) and have supplementary alignments. Otherwise, it aligns the reads again from the FASTQ files. The report says which of the two was done.
 
 > [!IMPORTANT]
@@ -204,6 +206,7 @@ The report marks a result as `PASS` if its score is higher than or equal to the 
 | `--fusion_min_reads`             | `3`             | Minimum number of supporting reads of the fusions in the report.                 |
 | `--fusion_max_figures`           | `3`             | Number of fusions with figures, for each tool and timepoint.                     |
 | `--fusilli_list`                 |                 | BED file (hg38) of the genes FUSILLI looks for: chromosome, start, end, gene.    |
+| `--stellerator_list`             | See above       | Fusions Stellerator looks for: gene, partner, tolerance in bases (optional).     |
 | `--jaffal_refs`                  |                 | Directory of the JAFFA reference files, instead of downloading them.             |
 | `--ctat_genome_lib`              |                 | Directory of a CTAT genome library, instead of downloading it.                   |
 | `--agfusion_refs`                |                 | Directory of the AGFusion reference files, instead of downloading them.          |
@@ -227,7 +230,7 @@ All the parameters are in [`conf/params.config`](conf/params.config). They can a
 │   ├── fusion_detection/
 │   │   ├── <sample>_annotated-fusions.tsv     Fusions of all the tools, with their annotation
 │   │   ├── agfusion/                          Sequences, domains and figures of the predicted proteins, for all the tools
-│   │   └── fusilli/ jaffal/ fusionseeker/ longgf/ ctat_lr_fusion/
+│   │   └── fusilli/ jaffal/ fusionseeker/ longgf/ ctat_lr_fusion/ stellerator/
 │   │       ├── <sample>_figeno/               Figures of the reads, in full size (not for FUSILLI)
 │   │       └── ...                            Results of the tool, with an html page of the reads for CTAT-LR-fusion
 │   ├── cramino/                               Statistics of the alignments

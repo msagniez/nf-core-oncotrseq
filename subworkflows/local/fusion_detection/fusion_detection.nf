@@ -28,6 +28,8 @@ include { LONGGF            } from '../../../modules/local/LongGF/main.nf'
 include { CTAT_GENOME_LIBRARY } from '../../../modules/local/CTAT-LR-fusion/main.nf'
 include { CTAT_LR_FUSION_MODE } from '../../../modules/local/CTAT-LR-fusion/main.nf'
 include { CTAT_LR_FUSION      } from '../../../modules/local/CTAT-LR-fusion/main.nf'
+include { STELLERATOR         } from '../../../modules/local/stellerator/main.nf'
+include { STELLERATOR_FUSIONS } from '../../../modules/local/utils/stellerator_fusions.nf'
 include { SAMTOOLS_SORT as SAMTOOLS_SORT_LONGGF } from '../../../modules/local/samtools/main.nf'
 include { SAMTOOLS_TOFASTQ as SAMTOOLS_TOFASTQ_JAFFAL } from '../../../modules/local/samtools/main.nf'
 include { skipMapping       } from '../../../subworkflows/local/utils_nfcore_oncotrseq_pipeline'
@@ -76,6 +78,24 @@ def fusilliBed(bed, chromosomes) {
     return lines.join('\n') + '\n'
 }
 
+// Check the list of fusions of Stellerator: gene, partner, tolerance (optional) on each line, after an optional
+// header. Without partner, it would report any alignment of the reads outside of the gene
+def checkStelleratorList(list) {
+    def lines = list.readLines().withIndex(1)
+        .collect { line, i -> [i, line.split('#', 2)[0].tokenize()] }
+        .findAll { i, fields -> fields }
+    if (lines && lines[0][1][0].equalsIgnoreCase('gene')) lines = lines.drop(1)
+    if (!lines) error "--stellerator_list ${list}: no fusion found in this file."
+    lines.each { i, fields ->
+        if (fields.size() < 2 || fields[1] in ['-', '.', 'NA', 'na']) error "--stellerator_list ${list}, line ${i}: two genes are needed."
+        if (fields.size() > 2 && !(fields[2] in ['-', '.', 'NA', 'na']) && !fields[2].isInteger()) error "--stellerator_list ${list}, line ${i}: the tolerance must be a number of bases, not '${fields[2]}'."
+    }
+    return list
+}
+
+// Genomes whose annotation is in the container of Stellerator
+def stelleratorGenomes() { return ['hg38', 'hg19', 'hs1'] }
+
 // Name of a sample in the report: <sample>[_<timepoint>]
 def fusionSampleLabel(meta) {
     return meta.timepoint ? "${meta.id}_${meta.timepoint}".toString() : meta.id.toString()
@@ -119,6 +139,7 @@ workflow FUSION_DETECTION {
                 // meta.ref_name: name of the genome
     ch_sorted   // [ meta, bam, bai ] same samples: sorted and indexed alignments
     ch_refs     // [ sample, fasta, gtf ] genome of the alignments and its annotation
+    ch_fai      // [ sample, fai ] index of the same genome
 
     main:
     def chromosomes = file("${projectDir}/assets/grch38_refseq_chromosomes.tsv", checkIfExists: true)
@@ -288,6 +309,53 @@ workflow FUSION_DETECTION {
             .mix(SAMTOOLS_SORT_LONGGF.out.versions.first())
     }
 
+    // Stellerator, with its own annotation, then in the format of the other tools with the one of the samplesheet
+    ch_stellerator_fusions  = Channel.empty()
+    ch_stellerator_skipped  = Channel.empty()    // [ meta, reason ]
+    ch_stellerator_versions = Channel.empty()
+    if (!params.skip_stellerator) {
+        def fusion_list = checkStelleratorList(file(params.stellerator_list, checkIfExists: true))
+
+        // Why it can't be run on a sample, null if it can. It fails if the chromosomes of its annotation are not in the BAM
+        ch_stellerator_in = ch_sorted
+            .map { meta, bam, bai -> tuple(meta.id.toString(), meta, bam, bai) }
+            .combine(ch_fai, by: 0)
+            .map { _sample, meta, bam, bai, fai ->
+                def note = !(meta.ref_name in stelleratorGenomes()) ? "no annotation for ${meta.ref_name}, only for ${stelleratorGenomes().join(', ')}".toString()
+                    : !fai.readLines().any { line -> line.startsWith('chr1\t') } ? 'chromosomes not named chr1, chr2...'
+                    : null
+                tuple(meta, bam, bai, note)
+            }
+            .branch { meta, bam, bai, note ->
+                skipped: note
+                    return tuple(meta, note)
+                run: true
+                    return tuple(meta, bam, bai)
+            }
+        ch_stellerator_skipped = ch_stellerator_in.skipped
+        ch_stellerator_skipped.subscribe { meta, note -> log.warn "${fusionSampleLabel(meta)}: Stellerator skipped (${note})." }
+
+        // The genome is another input of the module: both come from the same item
+        ch_stellerator_in.run
+            .multiMap { meta, bam, bai ->
+                bam: tuple(meta, bam, bai)
+                genome: meta.ref_name
+            }
+            .set { ch_stellerator }
+        STELLERATOR(ch_stellerator.bam, ch_stellerator.genome, fusion_list)
+
+        STELLERATOR_FUSIONS(
+            STELLERATOR.out.tsv
+                .map { meta, tsv -> tuple(meta.id.toString(), meta, tsv) }
+                .combine(ch_refs, by: 0)
+                .map { _sample, meta, tsv, _fasta, gtf -> tuple(meta, tsv, gtf) },
+            fusion_list
+        )
+        ch_stellerator_fusions  = STELLERATOR_FUSIONS.out.oriented
+        ch_stellerator_versions = STELLERATOR.out.versions.first()
+            .mix(STELLERATOR_FUSIONS.out.versions.first())
+    }
+
     // CTAT-LR-fusion, second part. If it aligns the reads again, its breakpoints are on the genome of the library: it
     // becomes the ref_name of meta, which names the files
     ch_ctat_fusions = Channel.empty()
@@ -320,6 +388,7 @@ workflow FUSION_DETECTION {
             .map { key, meta, mode, genome, reason -> tuple(key, meta, genome) }
             .join(ch_ctat_fusions.map { meta, fusions -> tuple(fusionKey(meta), fusions) })
             .map { _key, meta, genome, fusions -> tuple(meta, 'ctat_lr_fusion', genome, fusions) })
+        .mix(ch_stellerator_fusions.map { meta, fusions -> tuple(meta, 'stellerator', meta.ref_name, fusions) })
 
     // Results of all the tools for every sample and timepoint, with the reason when there is none
     ch_results = ch_reads
@@ -331,7 +400,9 @@ workflow FUSION_DETECTION {
         .join(ch_longgf_fusions.map { meta, fusions -> tuple(fusionKey(meta), fusions) }, remainder: true)
         .join(ch_ctat_fusions.map { meta, fusions -> tuple(fusionKey(meta), fusions) }, remainder: true)
         .join(ch_ctat_modes.map { key, meta, mode, genome, reason -> tuple(key, [mode: mode, genome: genome, reason: reason]) }, remainder: true)
-        .map { _key, meta, status, fusilli, jaffal, fusionseeker, longgf, ctat, ctat_input ->
+        .join(ch_stellerator_fusions.map { meta, fusions -> tuple(fusionKey(meta), fusions) }, remainder: true)
+        .join(ch_stellerator_skipped.map { meta, reason -> tuple(fusionKey(meta), reason) }, remainder: true)
+        .map { _key, meta, status, fusilli, jaffal, fusionseeker, longgf, ctat, ctat_input, stellerator, stellerator_skipped ->
             def fusilli_note = status == 'not_grch38' ? 'Not analysed (reads not aligned to GRCh38)'
                 : !status || !fusilli                 ? 'Not analysed (the analysis failed)'
                 : status == 'no_split_reads'          ? 'Not possible (no supplementary alignment in the BAM)'
@@ -349,7 +420,11 @@ workflow FUSION_DETECTION {
             def ctat_note = params.skip_ctat_lr_fusion ? 'Not analysed (--skip_ctat_lr_fusion)'
                 : !ctat ? 'Not analysed (the analysis failed)'
                 : null
-            tuple(meta, fusilli, fusilli_note, jaffal, jaffal_note, fusionseeker, fusionseeker_note, longgf, longgf_note, ctat, ctat_note, ctat_input)
+            def stellerator_note = params.skip_stellerator ? 'Not analysed (--skip_stellerator)'
+                : stellerator_skipped ? "Not analysed (${stellerator_skipped})".toString()
+                : !stellerator ? 'Not analysed (the analysis failed)'
+                : null
+            tuple(meta, fusilli, fusilli_note, jaffal, jaffal_note, fusionseeker, fusionseeker_note, longgf, longgf_note, ctat, ctat_note, ctat_input, stellerator, stellerator_note)
         }
 
     ch_versions = SAMTOOLS_BAMTOPAF.out.versions.first()
@@ -359,6 +434,7 @@ workflow FUSION_DETECTION {
         .mix(ch_longgf_versions)
         .mix(ch_fastq_versions)
         .mix(ch_ctat_versions)
+        .mix(ch_stellerator_versions)
 
     emit:
     fusions        = FUSILLI_PREDICT.out.fusilli_fusion_list  // [ meta, txt ] per sample, empty file if no fusion
@@ -366,8 +442,10 @@ workflow FUSION_DETECTION {
     fusionseeker   = ch_fusionseeker_fusions                  // [ meta, tsv ] per sample, empty with --skip_fusionseeker
     longgf         = ch_longgf_fusions                        // [ meta, tsv ] per sample, empty with --skip_longgf
     ctat_lr_fusion = ch_ctat_fusions                          // [ meta, tsv ] per sample, empty with --skip_ctat_lr_fusion
+    stellerator    = ch_stellerator_fusions                   // [ meta, tsv ] per sample, empty with --skip_stellerator
     results        = ch_results                               // [ meta, then the results and note of fusilli, jaffal, fusionseeker, longgf and
-                                                              //   ctat_lr_fusion, and how the latter was run: mode, genome, reason ] per sample and timepoint
+                                                              //   ctat_lr_fusion, and how the latter was run: mode, genome, reason, then
+                                                              //   the results and note of stellerator ] per sample and timepoint
     calls          = ch_calls                                 // [ meta, tool, genome, results ] per tool, sample and timepoint
     versions       = ch_versions                              // All tool versions
 }

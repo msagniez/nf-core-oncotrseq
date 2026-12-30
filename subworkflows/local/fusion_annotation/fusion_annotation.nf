@@ -2,7 +2,8 @@
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     nf-core/oncotrseq: Fusion annotation Subworkflow
     - AGFusion (unless --skip_agfusion): effect on the protein, domains and figures of the fusions
-      reported from the tools that give breakpoints: JAFFAL, FusionSeeker, LongGF and CTAT-LR-fusion
+      reported from the tools that give breakpoints: JAFFAL, FusionSeeker, LongGF, CTAT-LR-fusion
+      and Stellerator
       (hg38 only)
     - Mitelman database (unless --skip_mitelman): known fusions, by pair of genes
     - FIGENO (unless --skip_figeno): coverage and split reads of each fusion reported from the
@@ -68,7 +69,8 @@ def allBreakpointTools() {
         [id: 'jaffal',       name: 'JAFFAL',       tab: 1],
         [id: 'fusionseeker', name: 'FusionSeeker', tab: 2],
         [id: 'longgf',       name: 'LongGF',       tab: 3],
-        [id: 'ctat_lr_fusion', name: 'CTAT-LR-fusion', tab: 4]
+        [id: 'ctat_lr_fusion', name: 'CTAT-LR-fusion', tab: 4],
+        [id: 'stellerator',  name: 'Stellerator',  tab: 5]
     ]
 }
 def breakpointTools() { return allBreakpointTools().findAll { tool -> !params["skip_${tool.id}"] } }
@@ -126,7 +128,7 @@ def jaffalFusions(results, genome) {
     }
 }
 
-// Fusions of FusionSeeker, LongGF or CTAT-LR-fusion, one per pair of breakpoints, from the 'oriented' output of the module: 5'
+// Fusions of FusionSeeker, LongGF, CTAT-LR-fusion or Stellerator, one per pair of breakpoints, from their 'oriented' output: 5'
 // gene first if oriented. The junctions are the breakpoints, moved to the nearest exon boundary
 def orientedFusions(results, genome) {
     return results.splitCsv(header: true, sep: '\t').collect { row ->
@@ -390,13 +392,14 @@ def figureFragment(tool, sample, timepoint, genome, annotations, mitelman, figur
 }
 
 // Published file: everything that is known on each fusion reported, one line per timepoint and pair of
-// breakpoints (for FusionSeeker and LongGF, moved to the nearest exon boundary). breakpoint_genome is the one of
+// breakpoints (for FusionSeeker, LongGF and Stellerator, moved to the nearest exon boundary). breakpoint_genome is the one of
 // the alignments, but for the fusions of CTAT-LR-fusion if it had to align the reads again
 def annotatedFusions(sample, timepoints, annotations, mitelman) {
     def columns = ['sample', 'timepoint', 'fusion', 'fusilli_reads', 'gene1', 'breakpoint1', 'gene2', 'breakpoint2', 'breakpoint_genome', 'jaffal_reads', 'jaffal_confidence', 'jaffal_inframe']
     if (!params.skip_fusionseeker) columns += ['fusionseeker_reads', 'fusionseeker_exon_boundaries']
     if (!params.skip_longgf) columns += ['longgf_reads', 'longgf_exon_boundaries']
     if (!params.skip_ctat_lr_fusion) columns += ['ctat_lr_fusion_reads', 'ctat_lr_fusion_ffpm', 'ctat_lr_fusion_exon_boundaries', 'ctat_lr_fusion_annotations']
+    if (!params.skip_stellerator) columns += ['stellerator_reads', 'stellerator_exon_boundaries']
     if (!params.hide_cosmic)   columns += ['jaffal_known_cosmic', 'jaffal_cosmic_tier']
     if (!params.skip_agfusion) columns += ['agfusion_effect', 'agfusion_transcript1', 'agfusion_transcript2', 'agfusion_protein_length', 'agfusion_pfam_domains']
     if (!params.skip_mitelman) columns += ['mitelman_fusion', 'mitelman_entries', 'mitelman_diseases', 'mitelman_pubmed', 'mitelman_date']
@@ -409,7 +412,8 @@ def annotatedFusions(sample, timepoints, annotations, mitelman) {
                 def seeker = fusion.fusionseeker.find { it.id == id }
                 def longgf = fusion.longgf.find { it.id == id }
                 def ctat   = fusion.ctat_lr_fusion.find { it.id == id }
-                def call   = jaffal ?: seeker ?: longgf ?: ctat
+                def stell  = fusion.stellerator.find { it.id == id }
+                def call   = jaffal ?: seeker ?: longgf ?: ctat ?: stell
                 def result = annotations?.get(id)
                 def cells  = [
                     sample: sample, timepoint: timepoint.timepoint, fusion: fusion.name, fusilli_reads: fusion.fusilli,
@@ -425,7 +429,8 @@ def annotatedFusions(sample, timepoints, annotations, mitelman) {
                     longgf_reads: longgf?.reads, longgf_exon_boundaries: longgf?.exon_boundaries,
                     ctat_lr_fusion_reads: ctat?.reads, ctat_lr_fusion_ffpm: ctat?.ffpm,
                     ctat_lr_fusion_exon_boundaries: ctat?.exon_boundaries, ctat_lr_fusion_annotations: ctat?.annotations,
-                    agfusion_effect: jaffal?.shown || seeker || longgf || ctat ? fusionEffect(call, annotations) : null,
+                    stellerator_reads: stell?.reads, stellerator_exon_boundaries: stell?.exon_boundaries,
+                    agfusion_effect: jaffal?.shown || seeker || longgf || ctat || stell ? fusionEffect(call, annotations) : null,
                     agfusion_transcript1: result?.transcript5, agfusion_transcript2: result?.transcript3,
                     agfusion_protein_length: result?.protein_length, agfusion_pfam_domains: result?.domains
                 ]
@@ -445,8 +450,8 @@ def annotatedFusions(sample, timepoints, annotations, mitelman) {
 workflow FUSION_ANNOTATION {
     take:
     ch_results   // [ meta (id, timepoint, ref_name), fusilli, fusilli_note, jaffal, jaffal_note, fusionseeker,
-                 // fusionseeker_note, longgf, longgf_note, ctat, ctat_note, ctat_input ] for every sample and
-                 // timepoint. fusilli, jaffal, fusionseeker, longgf, ctat: files of the tools, null if there is
+                 // fusionseeker_note, longgf, longgf_note, ctat, ctat_note, ctat_input, stellerator, stellerator_note ] for every sample and
+                 // timepoint. fusilli, jaffal, fusionseeker, longgf, ctat, stellerator: files of the tools, null if there is
                  // none. *_note: why there is no result, null if the tool has run.
                  // ctat_input: [mode (bam or reads), genome, reason], null if not known
     ch_calls     // [ meta, tool, genome, results ] same results of the tools that give breakpoints, each one as soon as
@@ -459,14 +464,15 @@ workflow FUSION_ANNOTATION {
 
     // One item per sample, with its timepoints in order
     ch_samples = ch_results
-        .map { meta, fusilli, fusilli_note, jaffal, jaffal_note, fusionseeker, fusionseeker_note, longgf, longgf_note, ctat, ctat_note, ctat_input ->
+        .map { meta, fusilli, fusilli_note, jaffal, jaffal_note, fusionseeker, fusionseeker_note, longgf, longgf_note, ctat, ctat_note, ctat_input, stellerator, stellerator_note ->
             tuple(meta.id.toString(), meta.ref_name, [
                 timepoint: meta.timepoint ? meta.timepoint.toString() : null,   // empty list without --downsamp
                 fusilli  : fusilli ? fusilliFusions(fusilli) : [], fusilli_note: fusilli_note,
                 jaffal   : jaffal  ? jaffalFusions(jaffal, meta.ref_name) : [], jaffal_note : jaffal_note,
                 fusionseeker: fusionseeker ? orientedFusions(fusionseeker, meta.ref_name) : [], fusionseeker_note: fusionseeker_note,
                 longgf   : longgf  ? orientedFusions(longgf, meta.ref_name) : [], longgf_note : longgf_note,
-                ctat_lr_fusion: ctat ? orientedFusions(ctat, ctat_input.genome) : [], ctat_lr_fusion_note: ctat_note, ctat_input: ctat_input
+                ctat_lr_fusion: ctat ? orientedFusions(ctat, ctat_input.genome) : [], ctat_lr_fusion_note: ctat_note, ctat_input: ctat_input,
+                stellerator: stellerator ? orientedFusions(stellerator, meta.ref_name) : [], stellerator_note: stellerator_note
             ])
         }
         .groupTuple(by: [0, 1])
@@ -647,7 +653,8 @@ workflow FUSION_ANNOTATION {
         jaffal      : "JAFFAL looks for fusions between any genes, given in the order 5' then 3'. Only those of high confidence or already known are shown.",
         fusionseeker: "FusionSeeker looks for fusions between any genes, and gives no confidence." + oriented_text,
         longgf      : "LongGF looks for fusions between protein-coding, immunoglobulin and T-cell receptor genes, and gives no confidence." + oriented_text,
-        ctat_lr_fusion: "CTAT-LR-fusion looks for fusions between any genes, given in the order 5' then 3'. It only gives those that pass its filters (such as the known artefacts and fusions of normal tissues), and gives no confidence."
+        ctat_lr_fusion: "CTAT-LR-fusion looks for fusions between any genes, given in the order 5' then 3'. It only gives those that pass its filters (such as the known artefacts and fusions of normal tissues), and gives no confidence.",
+        stellerator : "Stellerator only looks for the fusions of a list (${file(params.stellerator_list).name}), and gives no confidence. The reads of both strands were counted together." + oriented_text
     ]
     // The tabs of the tools that were not run are kept, to say so
     def tabs = allBreakpointTools().collect { tool ->
