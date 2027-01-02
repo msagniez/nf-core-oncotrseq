@@ -60,6 +60,14 @@
 
 > Sollier E, Heilmann J, Gerhauser C, Scherer M, Plass C, Lutsik P. (2024). Figeno: multi-region genomic figures with long-read support. Bioinformatics, 40(6), btae354. https://doi.org/10.1093/bioinformatics/btae354
 
+- [quanTIseq](https://bioconductor.org/packages/quantiseqr)
+
+> Finotello, F., Mayer, C., Plattner, C., Laschober, G., Rieder, D., Hackl, H., Krogsdam, A., Loncova, Z., Posch, W., Wilflingseder, D., Sopper, S., Ijsselsteijn, M., Brouwer, T. P., Johnson, D., Xu, Y., Wang, Y., Sanders, M. E., Estrada, M. V., Ericsson-Gonzalez, P., … Trajanoski, Z. (2019). Molecular and pharmacological modulators of the tumor immune contexture revealed by deconvolution of RNA-seq data. Genome Medicine, 11, 34. https://doi.org/10.1186/s13073-019-0638-6
+
+- [MCP-counter](https://github.com/ebecht/MCPcounter)
+
+> Becht, E., Giraldo, N. A., Lacroix, L., Buttard, B., Elarouci, N., Petitprez, F., Selves, J., Laurent-Puig, P., Sautès-Fridman, C., Fridman, W. H., & de Reyniès, A. (2016). Estimating the population abundance of tissue-infiltrating immune and stromal cell populations using gene expression. Genome Biology, 17, 218. https://doi.org/10.1186/s13059-016-1070-5
+
 ## Databases
 
 - [Mitelman database](https://mitelmandatabase.isb-cgc.org) (CC BY 4.0)

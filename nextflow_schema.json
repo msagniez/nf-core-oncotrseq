@@ -345,6 +345,17 @@
             "description": "Do not use nor publish the COSMIC results given by JAFFAL. COSMIC needs a licence for clinical reports.",
             "default": false
         },
+        "immune_profiling": {
+            "type": "boolean",
+            "description": "Estimate the immune infiltration of solid and brain tumours with quanTIseq and MCP-counter. Leukemias and lymphomas are not analysed.",
+            "default": false
+        },
+        "immune_min_reads": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The report has a warning on the immune infiltration if fewer reads than this number are assigned to genes.",
+            "default": 1000000
+        },
         "minimap2_extra_args": {
             "type": "string",
             "description": "Options added to the minimap2 command, e.g. \"-K 50M\" to use less memory"

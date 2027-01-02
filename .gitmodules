@@ -94,3 +94,7 @@
 	path = modules/local/stellerator
 	url = https://github.com/chusj-pigu/wf-modules
 	branch = stellerator
+[submodule "modules/local/immune_infiltration"]
+	path = modules/local/immune_infiltration
+	url = https://github.com/msagniez/modules_containers.git
+	branch = immune_infiltration

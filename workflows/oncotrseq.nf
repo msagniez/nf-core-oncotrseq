@@ -15,6 +15,7 @@ include { DOWNSAMPLE                } from '../subworkflows/local/downsample/dow
 include { MAPPING                   } from '../subworkflows/local/mapping/mapping.nf'
 include { QUANTIFYING               } from '../subworkflows/local/quantifying/quantifying.nf'
 include { CLASSIFYING               } from '../subworkflows/local/classifying/classifying.nf'
+include { IMMUNE_PROFILING          } from '../subworkflows/local/immune_profiling/immune_profiling.nf'
 include { FUSION_DETECTION          } from '../subworkflows/local/fusion_detection/fusion_detection.nf'
 include { FUSION_ANNOTATION         } from '../subworkflows/local/fusion_annotation/fusion_annotation.nf'
 include { QUARTO_TEXT               } from '../modules/local/quarto/main.nf'
@@ -217,7 +218,19 @@ workflow ONCOTRSEQ {
     CLASSIFYING (
         classif_in
     )
-    
+
+    // Optional: immune infiltration of solid and brain tumours
+    if (params.immune_profiling) {
+        IMMUNE_PROFILING (
+            classif_in,
+            CLASSIFYING.out.gene_tpm,
+            CLASSIFYING.out.gene_counts,
+            CLASSIFYING.out.mnm_type
+        )
+        ch_sections = ch_sections.mix(IMMUNE_PROFILING.out.section)
+        ch_versions = ch_versions.mix(IMMUNE_PROFILING.out.versions)
+    }
+
 
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -287,6 +300,7 @@ workflow ONCOTRSEQ {
         'Mapping_QC',
         'Classification',
         'Fusion_detection',
+        'Immune_infiltration',
         'Software Versions'
     ]
 

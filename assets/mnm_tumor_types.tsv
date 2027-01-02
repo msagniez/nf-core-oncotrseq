@@ -1,0 +1,58 @@
+tumor_type	domain
+AML	Hemato
+APL	Hemato
+B-ALL	Hemato
+Burkitt lymphoma	Hemato
+CML	Hemato
+Hodgkin lymphoma	Hemato
+Immature B-cell lymphoma	Hemato
+Immature T-cell lymphoma	Hemato
+JMML	Hemato
+Langerhans cell histiocytosis	Hemato
+Mature B-cell lymphoma	Hemato
+Mature T-cell lymphoma	Hemato
+Not malignant (Hemato)	Hemato
+Not malignant lymph node	Hemato
+T-ALL	Hemato
+Atypical teratoid/rhabdoid tumor	Neuro
+Choroid plexus papilloma	Neuro
+Craniopharyngioma	Neuro
+Embryonal tumor multilayered rosettes	Neuro
+Ependymoma	Neuro
+Ganglioglioma	Neuro
+Infant-type hemispheric glioma	Neuro
+Medulloblastoma	Neuro
+Meningioma	Neuro
+Paediatric-type diffuse high-grade glioma	Neuro
+Paediatric-type diffuse low-grade glioma	Neuro
+Pilocytic astrocytoma	Neuro
+Xanthoastrocytoma	Neuro
+Adrenal cortical carcinoma	Solid
+Arteriovenous malformation	Solid
+BCOR sarcoma	Solid
+Cystic nephroma	Solid
+Dysgerminoma/Germinoma	Solid
+Ewing sarcoma	Solid
+Granulosa cell tumor	Solid
+Hepatoblastoma	Solid
+Lipoblastoma	Solid
+Lymphoepithelial carcinoma	Solid
+Malignant rhabdoid tumor	Solid
+Neurofibroma	Solid
+Not malignant lung	Solid
+Not malignant subcutis	Solid
+Osteosarcoma	Solid
+Ovarian tumor	Solid
+Peripheral neuroblastic tumor	Solid
+Pheochromocytoma	Solid
+Pleuropulmonary blastoma	Solid
+Rhabdomyosarcoma	Solid
+Schwannoma	Solid
+Sertoli (leydig) cell tumor	Solid
+Small cell carcinoma of the ovary, hypercalcemic type	Solid
+Spindle cell sarcoma	Solid
+Synovio sarcoma	Solid
+Teratoma	Solid
+Thyroid carcinoma	Solid
+Wilms tumor	Solid
+Yolk sac tumor	Solid

@@ -399,6 +399,9 @@ workflow CLASSIFYING {
 
     emit:
     classif        = ch_summary_csv                     // [ meta, summary csv ] per sample
+    gene_tpm       = GENE_SUMMARIZE_MNM.out.tpm         // [ meta, tsv ] gene names and their expression
+    gene_counts    = GENE_SUMMARIZE_MNM.out.counts      // [ meta, tsv ] gene names and their read counts
+    mnm_type       = ch_mnm_type                        // [ meta, lineage, probability ] per sample
     section        = QUARTO_SECTION.out.quarto_section  // One Quarto section per sample, with one tab per timepoint
     versions       = ch_versions                        // All tool versions
 }

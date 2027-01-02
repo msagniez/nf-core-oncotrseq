@@ -21,7 +21,7 @@
             "tumor_type": {
                 "type": "string",
                 "pattern": "^\\S+$",
-                "enum": ["all", "aml", "other", "cascade"],
+                "enum": ["all", "aml", "solid", "brain", "other", "cascade"],
                 "default": "cascade"
             },
             "timepoint": {
