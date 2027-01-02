@@ -347,7 +347,7 @@
         },
         "immune_profiling": {
             "type": "boolean",
-            "description": "Estimate the immune infiltration of solid and brain tumours with quanTIseq and MCP-counter. Leukemias and lymphomas are not analysed.",
+            "description": "Estimate the cell composition of leukemias, and the immune infiltration of solid and brain tumours with quanTIseq and MCP-counter. Lymphomas are not analysed.",
             "default": false
         },
         "immune_min_reads": {
@@ -355,6 +355,12 @@
             "minimum": 0,
             "description": "The report has a warning on the immune infiltration if fewer reads than this number are assigned to genes.",
             "default": 1000000
+        },
+        "composition_min_reads": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The report has a warning on the cell composition of leukemias if fewer reads than this number are assigned to genes.",
+            "default": 30000
         },
         "minimap2_extra_args": {
             "type": "string",

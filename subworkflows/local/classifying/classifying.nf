@@ -211,6 +211,13 @@ workflow CLASSIFYING {
                                 )
                                 .map { meta, row -> tuple(meta, row.prediction) }
 
+    // Percentage of blasts predicted by ALLcatchR, one model for B-ALL and one for T-ALL: used by IMMUNE_PROFILING
+    // Emits: [ meta, [ lineage, ball, tall ] ], ball and tall as text
+    ch_allcatchr_blasts = ch_allcatchr_predictions
+                                .join(ALLCATCHR.out.ball.splitCsv(header: true, sep: '\t', quote: '"', elem: 1).map { meta, row -> tuple(meta, row.BlastCounts) })
+                                .join(ALLCATCHR.out.tall.splitCsv(header: true, sep: '\t', quote: '"', elem: 1).map { meta, row -> tuple(meta, row.BC_pred) })
+                                .map { meta, lineage, ball, tall -> tuple(meta, [lineage: lineage, ball: ball, tall: tall]) }
+
     //Apply MD-ALL (cascade: skipped if ALLcatchR lineage is T-ALL ; all: always run)
     ch_mdall_quant = REMOVE_DUPLICATE_GENES_ALL.out.quant
                     .join(ch_tumor_type)
@@ -402,6 +409,7 @@ workflow CLASSIFYING {
     gene_tpm       = GENE_SUMMARIZE_MNM.out.tpm         // [ meta, tsv ] gene names and their expression
     gene_counts    = GENE_SUMMARIZE_MNM.out.counts      // [ meta, tsv ] gene names and their read counts
     mnm_type       = ch_mnm_type                        // [ meta, lineage, probability ] per sample
+    blasts         = ch_allcatchr_blasts                // [ meta, [ lineage, ball, tall ] ] blasts predicted by ALLcatchR, if it was run
     section        = QUARTO_SECTION.out.quarto_section  // One Quarto section per sample, with one tab per timepoint
     versions       = ch_versions                        // All tool versions
 }

@@ -219,13 +219,14 @@ workflow ONCOTRSEQ {
         classif_in
     )
 
-    // Optional: immune infiltration of solid and brain tumours
+    // Optional: cell composition of leukemias, and immune infiltration of solid and brain tumours
     if (params.immune_profiling) {
         IMMUNE_PROFILING (
             classif_in,
             CLASSIFYING.out.gene_tpm,
             CLASSIFYING.out.gene_counts,
-            CLASSIFYING.out.mnm_type
+            CLASSIFYING.out.mnm_type,
+            CLASSIFYING.out.blasts
         )
         ch_sections = ch_sections.mix(IMMUNE_PROFILING.out.section)
         ch_versions = ch_versions.mix(IMMUNE_PROFILING.out.versions)
@@ -300,6 +301,7 @@ workflow ONCOTRSEQ {
         'Mapping_QC',
         'Classification',
         'Fusion_detection',
+        'Cell_composition',
         'Immune_infiltration',
         'Software Versions'
     ]

@@ -28,7 +28,7 @@ flowchart LR
     BAM --> FUS["Fusion detection<br/>FUSILLI, JAFFAL,<br/>FusionSeeker, LongGF,<br/>CTAT-LR-fusion, Stellerator"]
     QUANT --> CLASS["Classification<br/>MnM, ALLcatchR,<br/>MD-ALL, SIGNATURE"]
     UQ["Quantification files<br/>--skip_quantif"] -.-> CLASS
-    CLASS -.-> IMMUNE["Immune infiltration<br/>quanTIseq, MCP-counter<br/>(optional)"]
+    CLASS -.-> IMMUNE["Cell composition or<br/>immune infiltration<br/>(optional)"]
     FUS --> ANNOT["Annotation and figures<br/>Mitelman, AGFusion, FIGENO"]
     QC --> REPORT[HTML report]
     CLASS --> REPORT
@@ -42,7 +42,7 @@ flowchart LR
 4. **Classification** ([MnM](https://github.com/princessmaximacenter/MnM), [ALLcatchR](https://github.com/ThomasBeder/ALLCatchR), [MD-ALL](https://github.com/gu-lab20/MD-ALL), SIGNATURE).
 5. **Fusion detection** ([FUSILLI](https://github.com/jwanglab/fusilli), [JAFFAL](https://github.com/Oshlack/JAFFA), [FusionSeeker](https://github.com/Maggi-Chen/FusionSeeker), [LongGF](https://github.com/WGLab/LongGF), [CTAT-LR-fusion](https://github.com/TrinityCTAT/CTAT-LR-fusion), [Stellerator](https://github.com/chusj-pigu/stellerator)). JAFFAL aligns the reads itself, the others use the alignment above.
 6. **Fusion annotation** ([Mitelman database](https://mitelmandatabase.isb-cgc.org), [AGFusion](https://github.com/murphycj/AGFusion)) and figures ([FIGENO](https://github.com/CompEpigen/figeno)).
-7. **Immune infiltration** of solid and brain tumours (optional: [quanTIseq](https://bioconductor.org/packages/quantiseqr), [MCP-counter](https://github.com/ebecht/MCPcounter)).
+7. **Cell composition** of leukemias, or **immune infiltration** of solid and brain tumours ([quanTIseq](https://bioconductor.org/packages/quantiseqr), [MCP-counter](https://github.com/ebecht/MCPcounter)). Optional.
 8. **Report** for each sample ([Quarto](https://quarto.org)).
 
 ## Installation
@@ -78,7 +78,7 @@ Sample2,drna,all,/data/Sample2.fastq.gz,/refs/hg38.fa,/refs/gencode.v49.transcri
 | ------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sample`     | Yes      | Name of the sample, without spaces. There is one report per sample.                                                                                                                                     |
 | `biotype`    | Yes      | `cdna` or `drna` (direct RNA).                                                                                                                                                                          |
-| `tumor_type` | Yes      | `cascade`, `all`, `aml`, `solid`, `brain` or `other`: which classifiers are run, see [Classification](#classification), and if the [immune infiltration](#immune-infiltration) can be estimated.        |
+| `tumor_type` | Yes      | `cascade`, `all`, `aml`, `solid`, `brain` or `other`: which classifiers are run, see [Classification](#classification), and which [immune profiling](#immune-profiling) is done.                        |
 | `input`      | Yes      | FASTQ file (`.fastq` or `.fq`, can be gzipped), or directory of FASTQ files of the sample. With `--skip_mapping`, a BAM file or a directory of BAM files. With `--skip_quantif`, a quantification file. |
 | `ref_genome` | Yes\*    | Genome (FASTA) used for the alignment.                                                                                                                                                                  |
 | `ref_rna`    | Yes      | Transcriptome (FASTA).                                                                                                                                                                                  |
@@ -192,22 +192,35 @@ The report marks a result as `PASS` if its score is higher than or equal to the 
 > [!IMPORTANT]
 > JAFFAL reports whether a fusion is in COSMIC, which needs a licence for clinical reports. Use `--hide_cosmic` to leave these results out.
 
-## Immune infiltration
+## Immune profiling
 
-`--immune_profiling` adds a section to the report with the immune cells of solid and brain tumours, estimated from the gene expression. It is off by default, and also works with `--skip_mapping` and `--skip_quantif`.
+`--immune_profiling` adds a section to the report: the cell composition of leukemias, or the immune infiltration of solid and brain tumours. Both are estimated from the gene expression. It is off by default, and also works with `--skip_mapping` and `--skip_quantif`.
+
+The `tumor_type` column of the samplesheet sets what is done:
+
+| `tumor_type`       | Analysis                                                                                                                                                                    |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `all`, `aml`       | Cell composition.                                                                                                                                                           |
+| `solid`, `brain`   | Immune infiltration. For `brain`, macrophages are named macrophages/microglia, as they have the same markers.                                                               |
+| `cascade`, `other` | According to the tumour type found by MnM ([list](assets/mnm_tumor_types.tsv)). If its score is lower than 0.82, both are done, with a warning. Lymphomas are not analysed. |
+
+### Cell composition
+
+The sample is described as a mixture of the normal cells of the bone marrow, with the model of [BayesPrism](https://github.com/Danko-Lab/BayesPrism) and a reference made from [BoneMarrowMap](https://github.com/andygxzeng/BoneMarrowMap). The report gives the percentage of 16 cell types.
+
+If ALLcatchR was run, the percentage of blasts that it predicts is also given, with its B-ALL or T-ALL model according to the lineage that it finds (both if it is unclassified). It is only made for ALL, and can't show that a sample has few or no blasts: with Nanopore reads of healthy blood cells, without any blast, it gave 56 to 75%.
+
+> [!IMPORTANT]
+> Leukemic cells are counted with the normal cells that they resemble most: this is **not a percentage of blasts**. T-ALL blasts are mostly counted as T cells, and can't be told apart from the normal ones. Populations below about 15% can be false, and neutrophils are often underestimated. The results have not been validated with flow cytometry. The report has a warning if fewer than 30,000 reads are assigned to genes (`--composition_min_reads`).
+
+### Immune infiltration
 
 | Method      | Result                                                                                                                                                    |
 | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | quanTIseq   | Percentage of 10 types of immune cells among all the cells.                                                                                               |
 | MCP-counter | Mean expression of the markers of 10 populations, with fibroblasts and endothelial cells. Only compare the same population between samples or timepoints. |
 
-Leukemias and lymphomas are not analysed: their malignant cells are immune cells, and would be counted as infiltration. The `tumor_type` column of the samplesheet sets what is done:
-
-| `tumor_type`       | Immune infiltration                                                                                                                                                                                                       |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `solid`, `brain`   | Estimated. For `brain`, macrophages are named macrophages/microglia, as they have the same markers.                                                                                                                       |
-| `all`, `aml`       | Not estimated.                                                                                                                                                                                                            |
-| `cascade`, `other` | According to the tumour type found by MnM ([list](assets/mnm_tumor_types.tsv)). If its score is lower than 0.82, the infiltration is estimated with a warning: it is not valid if the sample is a leukemia or a lymphoma. |
+Leukemias and lymphomas can't be analysed this way: their malignant cells are immune cells, and would be counted as infiltration.
 
 > [!IMPORTANT]
 > Both methods were made for short reads and have not been validated with Nanopore reads. The report has a warning if fewer than 1 million reads are assigned to genes (`--immune_min_reads`), as is often the case for the first hours of sequencing.
@@ -229,7 +242,8 @@ Leukemias and lymphomas are not analysed: their malignant cells are immune cells
 | `--mdall_mode`                   | `both`          | Models of MD-ALL: `both`, `phenograph` or `svm`.                                 |
 | `--mdall_phenograph_features_ns` | `100,1000,1058` | Numbers of genes used by the PhenoGraph models of MD-ALL.                        |
 | `--signature_models`             |                 | Directory of the SIGNATURE models.                                               |
-| `--immune_profiling`             | `false`         | Estimate the immune infiltration of solid and brain tumours.                     |
+| `--immune_profiling`             | `false`         | Estimate the cell composition of leukemias, or infiltration of other tumours.    |
+| `--composition_min_reads`        | `30000`         | The report has a warning on the cell composition below this number of reads.     |
 | `--immune_min_reads`             | `1000000`       | The report has a warning on the infiltration below this number of reads.         |
 | `--fusion_min_reads`             | `3`             | Minimum number of supporting reads of the fusions in the report.                 |
 | `--fusion_max_figures`           | `3`             | Number of fusions with figures, for each tool and timepoint.                     |
@@ -261,7 +275,8 @@ All the parameters are in [`conf/params.config`](conf/params.config). They can a
 │   │   └── fusilli/ jaffal/ fusionseeker/ longgf/ ctat_lr_fusion/ stellerator/
 │   │       ├── <sample>_figeno/               Figures of the reads, in full size (not for FUSILLI)
 │   │       └── ...                            Results of the tool, with an html page of the reads for CTAT-LR-fusion
-│   ├── immune_infiltration/                   Scores and plot of the immune cells (--immune_profiling)
+│   ├── cell_composition/                      Cell types of the leukemias (--immune_profiling)
+│   ├── immune_infiltration/                   Immune cells of the other tumours (--immune_profiling)
 │   ├── cramino/                               Statistics of the alignments
 │   └── seqkit/                                Statistics of the FASTQ files
 ├── alignments/                                Sorted BAM files and their index
@@ -270,7 +285,7 @@ All the parameters are in [`conf/params.config`](conf/params.config). They can a
 └── pipeline_info/                             Time, memory and parameters of the run
 ```
 
-The report has the alignment statistics, the classification, the fusions, the immune infiltration if asked for, and the versions of the tools.
+The report has the alignment statistics, the classification, the fusions, the cell composition or immune infiltration if asked for, and the versions of the tools.
 
 ## Support
 

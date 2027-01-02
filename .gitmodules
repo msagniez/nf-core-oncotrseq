@@ -98,3 +98,7 @@
 	path = modules/local/immune_infiltration
 	url = https://github.com/msagniez/modules_containers.git
 	branch = immune_infiltration
+[submodule "modules/local/leukemia_composition"]
+	path = modules/local/leukemia_composition
+	url = https://github.com/msagniez/modules_containers.git
+	branch = leukemia_composition

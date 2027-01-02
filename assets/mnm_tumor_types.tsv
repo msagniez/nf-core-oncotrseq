@@ -1,58 +1,58 @@
-tumor_type	domain
-AML	Hemato
-APL	Hemato
-B-ALL	Hemato
-Burkitt lymphoma	Hemato
-CML	Hemato
-Hodgkin lymphoma	Hemato
-Immature B-cell lymphoma	Hemato
-Immature T-cell lymphoma	Hemato
-JMML	Hemato
-Langerhans cell histiocytosis	Hemato
-Mature B-cell lymphoma	Hemato
-Mature T-cell lymphoma	Hemato
-Not malignant (Hemato)	Hemato
-Not malignant lymph node	Hemato
-T-ALL	Hemato
-Atypical teratoid/rhabdoid tumor	Neuro
-Choroid plexus papilloma	Neuro
-Craniopharyngioma	Neuro
-Embryonal tumor multilayered rosettes	Neuro
-Ependymoma	Neuro
-Ganglioglioma	Neuro
-Infant-type hemispheric glioma	Neuro
-Medulloblastoma	Neuro
-Meningioma	Neuro
-Paediatric-type diffuse high-grade glioma	Neuro
-Paediatric-type diffuse low-grade glioma	Neuro
-Pilocytic astrocytoma	Neuro
-Xanthoastrocytoma	Neuro
-Adrenal cortical carcinoma	Solid
-Arteriovenous malformation	Solid
-BCOR sarcoma	Solid
-Cystic nephroma	Solid
-Dysgerminoma/Germinoma	Solid
-Ewing sarcoma	Solid
-Granulosa cell tumor	Solid
-Hepatoblastoma	Solid
-Lipoblastoma	Solid
-Lymphoepithelial carcinoma	Solid
-Malignant rhabdoid tumor	Solid
-Neurofibroma	Solid
-Not malignant lung	Solid
-Not malignant subcutis	Solid
-Osteosarcoma	Solid
-Ovarian tumor	Solid
-Peripheral neuroblastic tumor	Solid
-Pheochromocytoma	Solid
-Pleuropulmonary blastoma	Solid
-Rhabdomyosarcoma	Solid
-Schwannoma	Solid
-Sertoli (leydig) cell tumor	Solid
-Small cell carcinoma of the ovary, hypercalcemic type	Solid
-Spindle cell sarcoma	Solid
-Synovio sarcoma	Solid
-Teratoma	Solid
-Thyroid carcinoma	Solid
-Wilms tumor	Solid
-Yolk sac tumor	Solid
+tumor_type	domain	profile
+AML	Hemato	composition
+APL	Hemato	composition
+B-ALL	Hemato	composition
+Burkitt lymphoma	Hemato	none
+CML	Hemato	composition
+Hodgkin lymphoma	Hemato	none
+Immature B-cell lymphoma	Hemato	none
+Immature T-cell lymphoma	Hemato	none
+JMML	Hemato	composition
+Langerhans cell histiocytosis	Hemato	none
+Mature B-cell lymphoma	Hemato	none
+Mature T-cell lymphoma	Hemato	none
+Not malignant (Hemato)	Hemato	composition
+Not malignant lymph node	Hemato	none
+T-ALL	Hemato	composition
+Atypical teratoid/rhabdoid tumor	Neuro	infiltration
+Choroid plexus papilloma	Neuro	infiltration
+Craniopharyngioma	Neuro	infiltration
+Embryonal tumor multilayered rosettes	Neuro	infiltration
+Ependymoma	Neuro	infiltration
+Ganglioglioma	Neuro	infiltration
+Infant-type hemispheric glioma	Neuro	infiltration
+Medulloblastoma	Neuro	infiltration
+Meningioma	Neuro	infiltration
+Paediatric-type diffuse high-grade glioma	Neuro	infiltration
+Paediatric-type diffuse low-grade glioma	Neuro	infiltration
+Pilocytic astrocytoma	Neuro	infiltration
+Xanthoastrocytoma	Neuro	infiltration
+Adrenal cortical carcinoma	Solid	infiltration
+Arteriovenous malformation	Solid	infiltration
+BCOR sarcoma	Solid	infiltration
+Cystic nephroma	Solid	infiltration
+Dysgerminoma/Germinoma	Solid	infiltration
+Ewing sarcoma	Solid	infiltration
+Granulosa cell tumor	Solid	infiltration
+Hepatoblastoma	Solid	infiltration
+Lipoblastoma	Solid	infiltration
+Lymphoepithelial carcinoma	Solid	infiltration
+Malignant rhabdoid tumor	Solid	infiltration
+Neurofibroma	Solid	infiltration
+Not malignant lung	Solid	infiltration
+Not malignant subcutis	Solid	infiltration
+Osteosarcoma	Solid	infiltration
+Ovarian tumor	Solid	infiltration
+Peripheral neuroblastic tumor	Solid	infiltration
+Pheochromocytoma	Solid	infiltration
+Pleuropulmonary blastoma	Solid	infiltration
+Rhabdomyosarcoma	Solid	infiltration
+Schwannoma	Solid	infiltration
+Sertoli (leydig) cell tumor	Solid	infiltration
+Small cell carcinoma of the ovary, hypercalcemic type	Solid	infiltration
+Spindle cell sarcoma	Solid	infiltration
+Synovio sarcoma	Solid	infiltration
+Teratoma	Solid	infiltration
+Thyroid carcinoma	Solid	infiltration
+Wilms tumor	Solid	infiltration
+Yolk sac tumor	Solid	infiltration
