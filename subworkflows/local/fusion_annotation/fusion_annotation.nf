@@ -9,7 +9,8 @@
     - FIGENO (unless --skip_figeno): coverage and split reads of each fusion reported from the
       same tools (hg38 only)
     - Makes the Fusion_detection section of the report: one tab per tool, with the timepoints of the
-      sample one below the other
+      sample one below the other, then with at least 2 tools the 'Fusion summary' tab: fusions
+      reported by at least 2 of them, with the figures already made for their tabs
     - Publishes a table with the fusions of all the tools and all their annotations
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
@@ -99,7 +100,7 @@ def fusilliFusions(results) {
     return results.readLines().findAll { line -> line.trim() }.collect { line ->
         def (_sample, gene1, gene2, reads) = line.split('\t') as List
         def names = [geneName(gene1), geneName(gene2)].sort()
-        [genes: "${gene1}::${gene2}".toString(), name: names.join('::'), key: names.join('::'), oriented: false, reads: reads.toDouble().toInteger()]
+        [genes: "${gene1}::${gene2}".toString(), name: names.join('::'), key: names.join('::'), oriented: false, reads: reads.toDouble().toInteger(), shown: enoughReads(reads.toDouble().toInteger())]
     }
 }
 
@@ -391,6 +392,156 @@ def figureFragment(tool, sample, timepoint, genome, annotations, mitelman, figur
     return ["\n${text}\n".toString(), files.unique()]
 }
 
+// 'Fusion summary' tab: fusions reported by at least 2 tools (shown in their tabs), by pair of genes whatever their
+// order and breakpoints. Only if at least 2 tools are run
+def summaryMinTools() { return 2 }
+def summaryTab() { return [id: 'summary', name: 'Fusion summary', tab: 8] }
+def summaryTools() { return [[id: 'fusilli', name: 'FUSILLI', tab: 0]] + breakpointTools() }
+def hasSummary() { return summaryTools().size() >= summaryMinTools() }
+
+// Tools that have analysed a timepoint: the others can't be compared
+def comparedTools(timepoint) { return summaryTools().findAll { tool -> !timepoint["${tool.id}_note".toString()] } }
+
+// Breakpoints closer than this are the same, as for the exon boundaries: when they are not on one, the tools can differ
+// by a few bases
+def samePair(a, b) {
+    def near = { chrom_a, base_a, chrom_b, base_b ->
+        chrom_a.replaceFirst(/^chr/, '') == chrom_b.replaceFirst(/^chr/, '') && Math.abs(base_a.toLong() - base_b.toLong()) <= 20
+    }
+    return a.genome == b.genome && (
+        (near(a.chrom1, a.junction1, b.chrom1, b.junction1) && near(a.chrom2, a.junction2, b.chrom2, b.junction2)) ||
+        (near(a.chrom1, a.junction1, b.chrom2, b.junction2) && near(a.chrom2, a.junction2, b.chrom1, b.junction1)))   // other order of the genes
+}
+
+// Fusions reported by at least 2 of the tools compared, those reported by most tools first: list of [name, found: ids of
+// these tools, reads: tool id -> reads, breakpoints, pairs]
+// reads: the same as in the tab of the tool. If it does not report the fusion, all the reads it has found (not enough
+// reads, low confidence), or 0
+// pairs: different pairs of breakpoints, those found by most tools first: list of [tools: ids, calls]
+// breakpoints: 'Same' if all the tools that report the fusion with breakpoints have at least one pair in common
+def commonFusions(timepoint, mitelman) {
+    def tools = comparedTools(timepoint)
+    def all   = tools.collectEntries { tool -> [(tool.id): timepoint[tool.id].groupBy { it.key }] }
+    def keys  = all.values().collectMany { fusions -> fusions.findAll { _key, calls -> calls.any { it.shown } }.keySet() }
+        .countBy { it }.findAll { _key, count -> count >= summaryMinTools() }.keySet()
+    return keys.collect { key ->
+        def found = tools*.id.findAll { id -> all[id][key]?.any { it.shown } }
+        def with_breakpoints = found - 'fusilli'
+        def calls = with_breakpoints
+            .collectMany { id -> all[id][key].findAll { it.shown }.collect { it + [tool: id] } }
+            .toSorted { a, b -> b.reads <=> a.reads ?: a.id <=> b.id ?: a.tool <=> b.tool }
+        def pairs = []
+        calls.each { call ->
+            def pair = pairs.find { samePair(it.calls[0], call) }
+            if (pair) pair.calls << call
+            else pairs << [calls: [call]]
+        }
+        pairs = pairs
+            .collect { pair -> pair + [tools: with_breakpoints.findAll { id -> pair.calls.any { it.tool == id } }] }
+            .toSorted { a, b -> b.tools.size() <=> a.tools.size() ?: b.calls[0].reads <=> a.calls[0].reads ?: a.calls[0].id <=> b.calls[0].id }
+        def genomes = calls*.genome.unique()
+        def ordered = calls.find { it.oriented }
+        def name    = ordered ? ordered.name : key
+        def fusion  = [name: name, genes: name, key: key, oriented: ordered != null]
+        fusion + [
+            found      : found,
+            reads      : tools.collectEntries { tool ->
+                def of_tool = all[tool.id][key] ?: []
+                [(tool.id): (tool.id in found ? of_tool.findAll { it.shown } : of_tool)*.reads.sum() ?: 0]
+            },
+            entries    : mitelmanEntries(fusion, mitelman)[0]?.entries ?: 0,
+            pairs      : pairs,
+            breakpoints: with_breakpoints.size() == 1 ? "Only given by ${toolNames(with_breakpoints)}".toString()
+                : pairs[0].tools.size() == with_breakpoints.size() ? 'Same'
+                : genomes.size() > 1 ? "Not comparable (on ${genomes.join(' and ')})".toString()
+                : 'Different'
+        ]
+    }.toSorted { a, b -> b.found.size() <=> a.found.size() ?: b.reads.values().max() <=> a.reads.values().max() ?: b.entries <=> a.entries ?: a.name <=> b.name }
+}
+
+// Pairs of breakpoints given for a fusion of the summary: some have many
+def summaryPairs(fusion) { return fusion.pairs.take(5) }
+
+// Call with the positions in the order of the genes in the name of the fusion, if there is one
+def pairCall(fusion, pair) { return pair.calls.find { it.oriented && it.name == fusion.name } ?: pair.calls[0] }
+
+def toolNames(ids) { return allBreakpointTools().findAll { it.id in ids }*.name.join(', ') }
+
+def summaryTable(timepoint, mitelman) {
+    def tools   = comparedTools(timepoint)
+    def columns = ['Fusion', 'Reported by'] + tools.collect { "${it.name} reads".toString() } + ['Breakpoints', 'Position of the breakpoints'] + (params.skip_mitelman ? [] : ['Mitelman'])
+    def rows    = commonFusions(timepoint, mitelman).collect { fusion ->
+        def others    = fusion.pairs.size() - summaryPairs(fusion).size()
+        def positions = summaryPairs(fusion).collect { pair ->
+            def call = pairCall(fusion, pair)
+            "${call.chrom1}:${call.junction1} and ${call.chrom2}:${call.junction2} (${toolNames(pair.tools)})".toString()
+        } + (others ? ["${others} other(s)".toString()] : [])
+        ['Fusion': fusion.name, 'Reported by': "${fusion.found.size()} of ${tools.size()} tools".toString(), 'Breakpoints': fusion.breakpoints, 'Position of the breakpoints': positions.join('; '), 'Mitelman': mitelmanCell(fusion, mitelman)] +
+            tools.collectEntries { tool -> [("${tool.name} reads".toString()): fusion.reads[tool.id].toString()] }   // text: 0 would be replaced by -
+    }
+    def note = tools.size() < summaryMinTools() ? "Not compared (fewer than ${summaryMinTools()} tools)".toString() : "No fusion reported by at least ${summaryMinTools()} tools".toString()
+    return reportTable(columns, rows, note, 0, '')
+}
+
+// Tools compared for a timepoint, and why the others are not
+def summaryToolsText(timepoint) {
+    def compared = comparedTools(timepoint)
+    def others   = summaryTools() - compared
+    return "Tools compared: ${compared*.name.join(', ') ?: 'none'}." +
+        (others ? " **Not compared:** ${others.collect { tool -> "${tool.name}, ${timepoint["${tool.id}_note".toString()].uncapitalize()}" }.join('; ')}." : '')
+}
+
+// Figures of the fusions of the summary, among those already made for the tabs of the tools: nothing is drawn again.
+// The reads are the same for all the tools: they are only given again for the breakpoints that are not on the figure of
+// another tool. Only for the fusions that have figures in the tab of at least one tool. Same output as figureFragment
+def summaryFragment(sample, timepoint, genome, annotations, mitelman, figures) {
+    def reported = breakpointTools().collectEntries { tool -> [(tool.id): reportedFusions(sample, timepoint, mitelman, tool)] }
+    def first    = reported.values().collectMany { it.take(maxFigures()) }.collect { it.breakpoints[0].key } as Set
+    def (fusions, others) = commonFusions(timepoint, mitelman).split { it.key in first }
+    if (!fusions || maxFigures() == 0 || (params.skip_figeno && params.skip_agfusion)) return null
+    if (!fusions.any { fusion -> fusion.pairs.any { pair -> drawable(pair.calls[0], genome) || (!params.skip_agfusion && agfusionReferences()[pair.calls[0].genome]) } }) return null
+    def files = []
+    def text  = fusions.collect { fusion ->
+        def blocks = ["#### ${fusion.name} {.unnumbered .unlisted}"]
+        if (!params.skip_figeno) {
+            // Figures of this fusion, with their pairs of breakpoints. A tool can have several, e.g. for IGHM and IGHG1
+            def drawn = breakpointTools().collectMany { tool ->
+                reported[tool.id].findAll { it.breakpoints[0].key == fusion.key && figures[it.figure] }.collect { found ->
+                    def ids = found.breakpoints*.id
+                    [tool: tool, figure: figures[found.figure], reads: found.reads, pairs: fusion.pairs.findIndexValues { pair -> pair.calls.any { it.tool == tool.id && it.id in ids } }]
+                }
+            }.toSorted { a, b -> b.pairs.size() <=> a.pairs.size() }
+            def seen = [] as Set
+            summaryPairs(fusion).eachWithIndex { pair, i ->
+                def best = (i as Long) in seen ? null : drawn.find { (i as Long) in it.pairs }
+                if (!best) return
+                seen.addAll(best.pairs)
+                files << best.figure
+                blocks << "![Reads aligned to both genes of ${fusion.name}, with ${best.reads} supporting reads counted by ${best.tool.name}. From top to bottom: breakpoints found by ${best.tool.name}, coverage, split reads and genes (FIGENO)](${best.figure.name})"
+            }
+            if (!seen && fusion.pairs.any { drawable(it.calls[0], genome) }) blocks << "*The reads of this fusion could not be drawn by FIGENO.*"
+        }
+        if (!params.skip_agfusion) {
+            summaryPairs(fusion).each { pair ->
+                def protein = { call -> annotations?.get(call.id) ? figures["${sample}_${annotations[call.id].id}".toString()] : null }
+                def call    = pair.calls.find { protein(it) } ?: pairCall(fusion, pair)
+                def where   = "${call.chrom1}:${call.junction1} and ${call.chrom2}:${call.junction2} (${toolNames(pair.tools)})"
+                def figure  = protein(call)
+                if (figure) {
+                    def row = annotations[call.id]
+                    files << figure
+                    blocks << "![Fusion protein predicted by AGFusion for the breakpoints ${where}: exons (${call.gene1} in black, ${call.gene2} in red) and Pfam domains. Transcripts ${row.transcript5} and ${row.transcript3}, ${row.effect}](${figure.name})"
+                } else {
+                    blocks << "*No AGFusion figure for the breakpoints ${where}: ${fusionEffect(call, annotations)}.*"
+                }
+            }
+        }
+        blocks.join('\n\n')
+    }.join('\n\n')
+    if (others) text += "\n\n*Figures are limited to the first ${maxFigures()} fusion(s) of each tool. Without figures: ${others*.name.join(', ')}.*"
+    return ["\n${text}\n".toString(), files.unique()]
+}
+
 // Published file: everything that is known on each fusion reported, one line per timepoint and pair of
 // breakpoints (for FusionSeeker, LongGF and Stellerator, moved to the nearest exon boundary). breakpoint_genome is the one of
 // the alignments, but for the fusions of CTAT-LR-fusion if it had to align the reads again
@@ -630,8 +781,8 @@ workflow FUSION_ANNOTATION {
     // -------------------------------------------------------------------------
     // Report: one section per sample, from ordered fragments:
     //   open tabset | FUSILLI tab: timepoint title, table | ... | tabs of the other tools: timepoint title,
-    //   table, figures | ... | close tabset
-    // Their position is in meta: tab (0 FUSILLI, then as in allBreakpointTools, 9 close), rank (timepoint) and part (1 text,
+    //   table, figures | ... | Fusion summary tab: same | close tabset
+    // Their position is in meta: tab (0 FUSILLI, then as in allBreakpointTools, 8 summary, 9 close), rank (timepoint) and part (1 text,
     // 2 table, 3 figures). The Quarto module is used as it is
     // -------------------------------------------------------------------------
     def report_section = 'Fusion_detection'
@@ -662,6 +813,15 @@ workflow FUSION_ANNOTATION {
         tool + [skipped: skipped, text: skipped ? "${tool.name} was not run (skip_${tool.id} parameter)." : tool_texts[tool.id] + sorted_by(tool)]
     }
 
+    // FUSILLI and Stellerator only look for some fusions: 0 read can mean that they have not looked for it
+    def limited = ["FUSILLI for ${params.fusilli_list ? "the genes of ${file(params.fusilli_list).name}" : 'known B-ALL fusions'}"] +
+        (params.skip_stellerator ? [] : ["Stellerator for those of ${file(params.stellerator_list).name}"])
+    def summary_text = "Fusions reported by at least ${summaryMinTools()} tools, thus shown in their tabs, and supporting reads counted by each tool. They are compared by pair of genes, whatever the order of the genes and the breakpoints. " +
+        "**A fusion that is not here can still be real: see the tabs of the tools.** 0 read: not found by the tool, or not looked for, as some of them only look for some fusions (${limited.join(', ')}). " +
+        "A tool can also have found reads without reporting the fusion (fewer than ${params.fusion_min_reads} reads, or low confidence for JAFFAL). " +
+        "Breakpoints are the same if all the tools that report the fusion have at least one pair of breakpoints in common, within 20 bases. FUSILLI is not used for this, as it gives no breakpoint." +
+        (maxFigures() > 0 ? ' The figures are those of the other tabs.' : ' Figures were turned off (fusion_max_figures parameter).')
+
     ch_texts = ch_samples
         .flatMap { sample, genome, timepoints ->
             def titles = timepoints.withIndex().collectMany { timepoint, i ->
@@ -673,7 +833,9 @@ workflow FUSION_ANNOTATION {
                     [tab: 0, label: label, rank: timepointRank(timepoint.timepoint), text: (i == 0 ? "::: {.panel-tabset}\n\n## FUSILLI\n\n${fusilli_text}\n" : '') + title]
                 ] + tabs.collect { tool ->
                     [tab: tool.tab, label: label, rank: timepointRank(timepoint.timepoint), text: (i == 0 ? "\n## ${tool.name}\n\n${tool.text}${tool_notes(tool)}\n" : '') + (tool.skipped ? '' : title)]
-                }
+                } + (hasSummary()
+                    ? [[tab: summaryTab().tab, label: label, rank: timepointRank(timepoint.timepoint), text: (i == 0 ? "\n## ${summaryTab().name}\n\n${summary_text}\n" : '') + title + "\n${summaryToolsText(timepoint)}\n"]]
+                    : [])
             }
             (titles.findAll { it.text } + [[tab: 9, label: sample, rank: 0, text: "\n:::\n"]]).collect { fragment ->
                 tuple([id: sample, tab: fragment.tab, rank: fragment.rank, label: fragment.label, part: 1], fragment.text.toString(), report_section, "${fragment.label}-tab${fragment.tab}-text".toString())
@@ -690,7 +852,7 @@ workflow FUSION_ANNOTATION {
                 def tables = [tuple("${meta.label}@fusilli.tsv".toString(), meta + [tab: 0], fusilliTable(timepoint, mitelman))]
                 tables + breakpointTools().collect { tool ->
                     tuple("${meta.label}@${tool.id}.tsv".toString(), meta + [tab: tool.tab], breakpointTable(tool, sample, timepoint, annotations, mitelman))
-                }
+                } + (hasSummary() ? [tuple("${meta.label}@${summaryTab().id}.tsv".toString(), meta + [tab: summaryTab().tab], summaryTable(timepoint, mitelman))] : [])
             }
         }
 
@@ -700,8 +862,8 @@ workflow FUSION_ANNOTATION {
             .map { table -> tuple(table.name, table) }
             .join(ch_table_files.map { name, meta, table -> tuple(name, meta) })
             .map { name, table, meta ->
-                def tool = meta.tab == 0 ? 'FUSILLI' : allBreakpointTools().find { it.tab == meta.tab }.name
-                tuple(meta, table, "Fusions of ${meta.label} found by ${tool}, supported by at least ${params.fusion_min_reads} read(s)".toString(), true, report_section, "${meta.label}-tab${meta.tab}-table".toString())
+                def tool = meta.tab == 0 ? 'FUSILLI' : meta.tab == summaryTab().tab ? "at least ${summaryMinTools()} tools" : allBreakpointTools().find { it.tab == meta.tab }.name
+                tuple(meta, table, "Fusions of ${meta.label} found by ${tool}, supported by at least ${params.fusion_min_reads} read(s)${meta.tab == summaryTab().tab ? ' of each of them' : ''}".toString(), true, report_section, "${meta.label}-tab${meta.tab}-table".toString())
             }
     )
 
@@ -715,9 +877,11 @@ workflow FUSION_ANNOTATION {
         ch_annotated
             .join(ch_figures, remainder: true)
             .flatMap { sample, genome, timepoints, annotations, mitelman, figures ->
-                [timepoints, breakpointTools()].combinations().collect { timepoint, tool ->
+                [timepoints, breakpointTools() + (hasSummary() ? [summaryTab()] : [])].combinations().collect { timepoint, tool ->
                     def label    = fusionSampleLabel(sample, timepoint.timepoint)
-                    def fragment = figureFragment(tool, sample, timepoint, genome, annotations, mitelman, figures ?: [:])
+                    def fragment = tool.id == summaryTab().id
+                        ? summaryFragment(sample, timepoint, genome, annotations, mitelman, figures ?: [:])
+                        : figureFragment(tool, sample, timepoint, genome, annotations, mitelman, figures ?: [:])
                     fragment
                         ? tuple([id: sample, tab: tool.tab, rank: timepointRank(timepoint.timepoint), label: label, part: 3], fragment[1], fragment[0], "${label}-${report_section}-tab${tool.tab}-figures".toString())
                         : null

@@ -177,6 +177,7 @@ The report marks a result as `PASS` if its score is higher than or equal to the 
 | Stellerator    | The fusions of a list (`--stellerator_list`).                                                                      | `--skip_stellerator`    |
 
 - **Report:** each tool has its own tab. Only the fusions with at least 3 supporting reads are shown (`--fusion_min_reads`). The files of each tool are not filtered with this threshold.
+- **Fusion summary:** if at least 2 tools are run, another tab has the fusions reported by at least 2 of them (same genes), the reads of each tool (0 if it has not found the fusion), whether they found the same breakpoints (within 20 bases), and the figures already made for the other tabs. FUSILLI and Stellerator only look for some fusions, so 0 can also mean that they have not looked for it. A tool that could not analyse a sample is left out, and the report says so.
 - **Annotation:** the fusions are looked for in the Mitelman database. For the tools that give breakpoints (all except FUSILLI), AGFusion predicts the fusion protein and FIGENO draws the reads. A predicted protein is not evidence that the protein exists.
 - **Figures:** they are made for the first 3 fusions of each tool and timepoint (`--fusion_max_figures`, 0 for none).
 - **Gene order:** FusionSeeker, LongGF and Stellerator don't say which gene is 5' and which is 3'. The pipeline finds the order from the supporting reads.
